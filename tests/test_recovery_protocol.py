@@ -68,6 +68,14 @@ class BoardDefaultsTests(unittest.TestCase):
                      ["/dev/ttyUSB0", "x.img", "--slot-base=0x08010000"], ["--help"]):
             self.assertEqual(WRAPPER.board_arguments(argv), argv)
 
+    def test_head_ignores_the_enclosing_board_repository(self):
+        # An exported LaunchCore copy inside this repo has no .git of its own:
+        # it must not report this repository's commit as LaunchCore's.
+        self.assertIsNone(WRAPPER._head(ROOT / "tools"))
+        self.assertEqual(WRAPPER._head(ROOT), subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True,
+            check=True).stdout.strip().lower())
+
     def test_runs_launchcore_tool_from_the_pinned_commit(self):
         source = WRAPPER.launchcore_source()
         pin = load_module("actuator_native_sdk", ROOT / "tests/native_sdk.py").pinned_dependency(ROOT, "sedslaunchcore")

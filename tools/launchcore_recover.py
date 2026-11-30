@@ -49,12 +49,22 @@ def _native_sdk() -> ModuleType:
 
 
 def _head(source: Path) -> Optional[str]:
+    """The commit of a LaunchCore git checkout at `source`, or None.
+
+    An exported copy (build/host-deps) has no .git of its own; git would then
+    answer for the enclosing board repository, so only a checkout whose
+    top level is `source` itself counts."""
     try:
-        result = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"],
+        result = subprocess.run(["git", "-C", str(source), "rev-parse", "--show-toplevel", "HEAD"],
                                 capture_output=True, text=True, check=False)
     except OSError:
         return None
-    return result.stdout.strip().lower() if result.returncode == 0 else None
+    lines = result.stdout.split()
+    if result.returncode != 0 or len(lines) != 2:
+        return None
+    if Path(lines[0]).resolve() != source.resolve():
+        return None
+    return lines[1].lower()
 
 
 def launchcore_source(root: Path = ROOT) -> Path:
