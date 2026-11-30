@@ -24,8 +24,13 @@
 #include <stdatomic.h>
 
 TX_THREAD main_task_thread;
-/* Immediate state publication executes the Rust router on this task stack. */
-#define MAIN_TASK_STACK_SIZE (12U * 1024U)
+/* Immediate state publication executes the Rust router on this task stack,
+ * including SEDSnet payload compression: ZSTD_compress alone keeps a 3.7 KiB
+ * compression context in its frame and reaches about 5.3 KiB with its
+ * callees, under router frames of up to about 1.3 KiB each. The simulator
+ * measured 10.1 KiB peak use, so 14 KiB keeps the 2 KiB qualification floor
+ * (sim/board.json main_stack_remaining) with margin. */
+#define MAIN_TASK_STACK_SIZE (14U * 1024U)
 volatile uint32_t g_main_task_stack_remaining = MAIN_TASK_STACK_SIZE;
 volatile uint32_t g_main_task_loop_count;
 
