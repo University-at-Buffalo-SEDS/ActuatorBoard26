@@ -154,7 +154,7 @@ class NetworkTimeEpochs(unittest.TestCase):
                         '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-attributes',
                         '-fsanitize=address,undefined', '-I' + str(fixture), '-I' + str(ROOT / 'Core/Inc'),
                         '-I' + str(ROOT / 'Core/Src'), '-I' + str(sdk / 'C-Headers'), '-I' + str(lc / 'bootloader/include'),
-                        *[str(ROOT / 'Core/Src' / n) for n in modules], str(ROOT / 'Bootloader/storage_dispatch.c'),
+                        *[str(ROOT / 'Core/Src' / n) for n in modules], str(lc / 'bootloader/src/storage.c'),
                         str(lc / 'bootloader/src/persist.c'), str(lc / 'bootloader/src/crc32.c'), str(p / 'epochs.c'),
                         '-o', str(cls.exe)], check=True)
 

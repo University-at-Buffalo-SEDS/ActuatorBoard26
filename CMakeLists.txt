@@ -59,7 +59,7 @@ endif()
 FetchContent_Declare(
     sedslaunchcore
     GIT_REPOSITORY https://github.com/University-at-Buffalo-SEDS/SEDSLaunchCore.git
-    GIT_TAG e2eea7d94245168dc63d31e160f4cb7bdc7688c3
+    GIT_TAG a2f9369188b76af0461cba7fe820d12412ed567c
     GIT_SHALLOW FALSE
 )
 FetchContent_GetProperties(sedslaunchcore)
@@ -138,7 +138,7 @@ set(LAUNCHCORE_APP_RUNTIME_SOURCES
     "${sedslaunchcore_SOURCE_DIR}/update_lib/src/confirm_boot.c"
     "${sedslaunchcore_SOURCE_DIR}/update_lib/src/update_status.c"
     "${CMAKE_SOURCE_DIR}/Core/Src/launchcore_delta_format.c"
-    "${CMAKE_SOURCE_DIR}/Bootloader/storage_dispatch.c"
+    "${sedslaunchcore_SOURCE_DIR}/bootloader/src/storage.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/storage_internal_flash.c")
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${LAUNCHCORE_APP_RUNTIME_SOURCES})
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
@@ -260,7 +260,7 @@ add_executable(ActuationBoardBootloader
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/boot_jump.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/platform.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/recovery_transport.c"
-    "${CMAKE_SOURCE_DIR}/Bootloader/storage_dispatch.c"
+    "${sedslaunchcore_SOURCE_DIR}/bootloader/src/storage.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/storage_internal_flash.c"
     "${CMAKE_SOURCE_DIR}/Core/Src/system_stm32g4xx.c"
     "${CMAKE_SOURCE_DIR}/Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_flash.c"
