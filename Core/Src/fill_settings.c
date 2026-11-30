@@ -6,7 +6,6 @@
 #include "board_recovery.h"
 #include "board_recovery_boot.h"
 #include "board_recovery_floor.h"
-#include "board_recovery_transport.h"
 #include "board_stamp.h"
 #include "board_refusal.h"
 #include "launchcore/persist.h"
@@ -49,6 +48,7 @@ uint16_t fill_settings_identity_of(uint64_t source){
 }
 uint16_t fill_settings_identity(void){return selected_ready?selected_identity:0U;}
 #ifdef TELEMETRY_ENABLED
+#include "board_recovery_transport.h" /* SEDSnet router API: telemetry builds only */
 #include "sedsnet_config.h"
 static TX_MUTEX settings_mutex;
 static _Atomic bool settings_initialized;

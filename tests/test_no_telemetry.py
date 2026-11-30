@@ -221,6 +221,18 @@ return 0;}
             enabled = subprocess.run(on, capture_output=True, text=True, timeout=60)
             self.assertNotEqual(enabled.returncode, 0)
             self.assertIn('SDK_FETCH_MUST_NOT_RUN', enabled.stdout + enabled.stderr)
+            # Every board-owned translation unit compiles without the SDK: the
+            # poisoned sedsnet.h fails any source that still includes it.
+            board = [entry['output'] for entry in commands
+                     if '/Core/Src/' in entry['file'] and entry.get('output')]
+            self.assertIn('fill_settings.c', ' '.join(board))
+            ninja = shutil.which('ninja')
+            if ninja:
+                objects = [str(Path(output).relative_to(work / 'off')) if Path(output).is_absolute()
+                           else output for output in board]
+                compiled = subprocess.run([ninja, '-C', str(work / 'off'), '-k', '0', *objects],
+                                          capture_output=True, text=True, timeout=300)
+                self.assertEqual(compiled.returncode, 0, compiled.stdout[-6000:] + compiled.stderr[-6000:])
             if os.environ.get('SDK_FREE_FULL_BUILD') == '1':
                 result = subprocess.run([cmake, '--build', str(work / 'off'), '--parallel', '4'],
                                         capture_output=True, text=True, timeout=300)
