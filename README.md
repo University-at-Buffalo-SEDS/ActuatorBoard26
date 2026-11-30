@@ -86,9 +86,31 @@ python3 tools/launchcore_recover.py /dev/ttyUSB0 \
   build/Release_Script/ActuationBoard.launchcore.img
 ```
 
-The UART transport uses 115200 8N1, CRC-protected frames, strictly sequential
-offsets, and 256-byte bounded chunks. Recovery validates the complete packaged
-image before marking it pending and rebooting.
+The bootloader runs LaunchCore's LCRP recovery core
+(`bootloader/src/recovery_lcrp.c`, see LaunchCore's `docs/recovery_protocol.md`);
+`Bootloader/recovery_transport.c` only supplies the UART4 byte link and a TIM2
+millisecond clock. The link is 115200 8N1 with CRC-protected frames, strictly
+sequential offsets and 256-byte bounded chunks (8-byte aligned except the
+last). Recovery validates the complete packaged image (CRC32 and SHA-256)
+before marking slot A pending, clearing the recovery request and rebooting.
+
+`tools/launchcore_recover.py` runs LaunchCore's own host tool from the commit
+`CMakeLists.txt` pins (the configured build's fetched copy, `LAUNCHCORE_SOURCE`,
+or a one-time export into `build/host-deps`), so host and bootloader always
+match. It adds this board's slot-A base (`--slot-base 0x08004000`) so an image
+linked for another address is refused before upload; the bootloader refuses it
+again at the first chunk. All LaunchCore options work, for example `--info`,
+`--abort`, `--chunk-size` and `--wait-for-bootloader`; see `--help`.
+
+A transfer interrupted by a cable pull or reset is simply re-run: a partial
+frame is dropped after one second, a new BEGIN restarts the install, and the
+board stays in recovery until an image validates.
+
+The bootloader enters recovery only when the application requested it or no
+valid image exists. LaunchCore's optional post-reset listen window (300 ms on
+every boot, for boards whose application no longer answers) is off; configure
+with `-DACTUATOR_RECOVERY_LISTEN_WINDOW=ON` to build it in, then use
+`--wait-for-bootloader 30` and reset the board.
 
 ## Network configuration
 

@@ -1,5 +1,7 @@
 #include "board_config.h"
+#include "board_recovery_link.h"
 #include "launchcore/platform.h"
+#include "launchcore/recovery_lcrp.h"
 #include "launchcore/storage.h"
 #include "stm32g4xx.h"
 
@@ -14,8 +16,22 @@ void platform_early_init(void)
 void platform_clock_init(void) {}
 void platform_external_ram_init(void) {}
 void platform_external_flash_init(void) {}
-void platform_deinit_before_jump(void) { platform_feed_watchdog(); }
-bool platform_recovery_requested(void) { return false; }
+void platform_deinit_before_jump(void)
+{
+    platform_feed_watchdog();
+    board_recovery_link_deinit();
+}
+
+/* Recovery otherwise starts only from LaunchCore's own conditions: the
+ * metadata recovery request set by the application, or no bootable image. */
+bool platform_recovery_requested(void)
+{
+#if ACTUATOR_RECOVERY_LISTEN_WINDOW
+    return launchcore_lcrp_listen_after_reset();
+#else
+    return false;
+#endif
+}
 
 void platform_system_reset(void)
 {

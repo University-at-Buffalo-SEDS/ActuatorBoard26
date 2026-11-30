@@ -1,35 +1,223 @@
-import binascii
+"""Full-image recovery, end to end, with the board's real recovery stack.
+
+The device is tests/fixtures/bootloader_recovery/lcrp_pipe_device.c: LaunchCore's
+LCRP core built with Bootloader/launchcore_config.h over this board's storage
+driver and flash layout, talking over pipes. The host is LaunchCore's own
+tools/launchcore_recover.py, reached through this repository's wrapper. No
+serial port or hardware is used.
+"""
+
+import contextlib
 import importlib.util
+import io
+import os
+import shutil
 import struct
+import subprocess
+import sys
+import tempfile
+import time
 import unittest
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location(
-    "launchcore_recover", ROOT / "tools/launchcore_recover.py"
-)
-RECOVERY = importlib.util.module_from_spec(SPEC)
+FIXTURE = ROOT / "tests/fixtures/bootloader_recovery"
+SPEC = importlib.util.spec_from_file_location("actuator_launchcore_recover", ROOT / "tools/launchcore_recover.py")
+WRAPPER = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
-SPEC.loader.exec_module(RECOVERY)
+SPEC.loader.exec_module(WRAPPER)
+
+SLOT_A_BASE = 0x08004000
+SLOT_A_SIZE = 0x00074000
+DELTA_BASE = 0x08078000
+FLASH_BASE = 0x08000000
+FLASH_SIZE = 512 * 1024
+DEVICE_SOURCES = [
+    "bootloader/src/recovery_lcrp.c",
+    "bootloader/src/recovery.c",
+    "bootloader/src/recovery_install.c",
+    "bootloader/src/crc32.c",
+    "bootloader/src/image_validate.c",
+    "bootloader/src/metadata.c",
+    "bootloader/src/sha256.c",
+    "bootloader/src/storage.c",
+]
 
 
-class RecoveryProtocolTests(unittest.TestCase):
-    def test_frame_is_little_endian_bounded_and_crc_protected(self):
-        payload = bytes(range(32))
-        frame = RECOVERY.encode_frame(RECOVERY.OP_DATA, 0x100, payload)
-        magic, version, opcode, length, offset, checksum = RECOVERY.HEADER.unpack(
-            frame[: RECOVERY.HEADER.size]
-        )
-        self.assertEqual(magic, RECOVERY.MAGIC)
-        self.assertEqual(version, RECOVERY.VERSION)
-        self.assertEqual(opcode, RECOVERY.OP_DATA)
-        self.assertEqual(length, len(payload))
-        self.assertEqual(offset, 0x100)
-        self.assertEqual(checksum, binascii.crc32(frame[:12] + payload) & 0xFFFFFFFF)
+def compiler():
+    return os.environ.get("CC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
 
-    def test_chunk_size_matches_bootloader_bound(self):
-        source = (ROOT / "Bootloader/recovery_transport.c").read_text()
-        self.assertIn(f"RECOVERY_MAX_CHUNK {RECOVERY.MAX_CHUNK}u", source)
+
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+class BoardDefaultsTests(unittest.TestCase):
+    def test_slot_base_comes_from_board_config(self):
+        self.assertEqual(WRAPPER.slot_a_base(), SLOT_A_BASE)
+        self.assertEqual(WRAPPER.board_arguments(["/dev/ttyUSB0", "app.img"]),
+                         ["/dev/ttyUSB0", "app.img", "--slot-base", "0x08004000"])
+
+    def test_explicit_slot_base_and_help_pass_through(self):
+        for argv in (["/dev/ttyUSB0", "x.img", "--slot-base", "0x08010000"],
+                     ["/dev/ttyUSB0", "x.img", "--slot-base=0x08010000"], ["--help"]):
+            self.assertEqual(WRAPPER.board_arguments(argv), argv)
+
+    def test_runs_launchcore_tool_from_the_pinned_commit(self):
+        source = WRAPPER.launchcore_source()
+        pin = load_module("actuator_native_sdk", ROOT / "tests/native_sdk.py").pinned_dependency(ROOT, "sedslaunchcore")
+        head = WRAPPER._head(source)
+        if head is not None:
+            self.assertEqual(head, pin[1])
+        tool = WRAPPER.load_tool(source)
+        self.assertEqual(Path(tool.__file__).resolve(), (source / "tools/launchcore_recover.py").resolve())
+        self.assertEqual(tool.DEFAULT_BAUD, 115200)
+        self.assertEqual(tool.MAX_CHUNK, 256)
+
+
+class RecoveryEndToEndTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if compiler() is None or os.name != "posix":
+            raise unittest.SkipTest("needs a POSIX host C compiler")
+        cls.launchcore = WRAPPER.launchcore_source()
+        cls.work = Path(tempfile.mkdtemp(prefix="actuator-recovery-e2e-"))
+        cls.device = cls.work / "lcrp_pipe_device"
+        subprocess.run([compiler(), "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
+                        '-DLAUNCHCORE_CONFIG_FILE="launchcore_config.h"',
+                        "-I", str(FIXTURE / "include"), "-I", str(ROOT / "Bootloader"),
+                        "-I", str(cls.launchcore / "bootloader/include"),
+                        str(FIXTURE / "lcrp_pipe_device.c"), str(ROOT / "Bootloader/storage_internal_flash.c"),
+                        *[str(cls.launchcore / source) for source in DEVICE_SOURCES],
+                        "-o", str(cls.device)], check=True)
+        cls.lcrp = WRAPPER.load_tool(cls.launchcore)
+        sys.modules["launchcore_recover"] = cls.lcrp
+        cls.crosscheck = load_module("launchcore_lcrp_crosscheck", cls.launchcore / "tests/host/lcrp_crosscheck.py")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.work, ignore_errors=True)
+
+    def setUp(self):
+        self.flash = Path(tempfile.mkstemp(dir=self.work, suffix=".flash")[1])
+
+    def open(self, *args):
+        return self.crosscheck.PipeDevice(self.device, str(self.flash), *args)
+
+    def slot_a(self, length):
+        data = self.flash.read_bytes()
+        return data[SLOT_A_BASE - FLASH_BASE:SLOT_A_BASE - FLASH_BASE + length]
+
+    def finish(self, port):
+        code, err = port.finish()
+        self.assertEqual(code, 0, err)
+        return err
+
+    def test_golden_conversation_with_board_slot_size(self):
+        """LaunchCore's reference exchange (recorded from this board's previous
+        transport), answered byte for byte with this board's slot-A size."""
+        with self.open() as port:
+            for name, request, response in self.crosscheck.load_golden(self.launchcore / "tests/fixtures/lcrp_golden.txt"):
+                expected = bytearray(response)
+                struct.pack_into("<I", expected, 20, SLOT_A_SIZE)
+                crc = zlib.crc32(bytes(expected[16:24]), zlib.crc32(bytes(expected[:12])))
+                struct.pack_into("<I", expected, 12, crc & 0xFFFFFFFF)
+                port.write(request)
+                got = self.lcrp._read_exact(port, len(expected), deadline=time.monotonic() + 10)
+                self.assertEqual(got.hex(), bytes(expected).hex(), name)
+            self.assertIn("reset", self.finish(port))
+
+    def test_install_clears_recovery_request_and_marks_slot_a_pending(self):
+        image = self.crosscheck.make_image(SLOT_A_BASE, 70000)
+        with self.open("--request-recovery") as port:
+            info = self.lcrp.require_ok(self.lcrp.transact(port, self.lcrp.OP_INFO), "INFO")
+            self.assertEqual(info.slot_size, SLOT_A_SIZE)
+            progress = []
+            self.lcrp.upload(port, image, progress=lambda done, total: progress.append(done),
+                             info=info, slot_base=WRAPPER.slot_a_base())
+            self.assertEqual(progress[-1], len(image))
+            self.assertIn("pending_slot=0 recovery_requested=0", self.finish(port))
+        self.assertEqual(self.slot_a(len(image)), image)
+
+    def test_odd_chunk_size_and_unaligned_final_chunk(self):
+        image = self.crosscheck.make_image(SLOT_A_BASE, 4099)
+        with self.open() as port:
+            self.lcrp.upload(port, image, 48, slot_base=SLOT_A_BASE)
+            self.assertIn("pending_slot=0", self.finish(port))
+        self.assertEqual(self.slot_a(len(image)), image)
+
+    def test_wrong_slot_image_refused_before_anything_is_written(self):
+        image = self.crosscheck.make_image(DELTA_BASE, 3000)
+        # Board side: without a host check the first DATA is refused (bad argument).
+        with self.open() as port:
+            with self.assertRaises(self.lcrp.StatusError) as caught:
+                self.lcrp.upload(port, image)
+            self.assertEqual((caught.exception.operation, caught.exception.status,
+                              caught.exception.expected_offset), ("DATA", 2, 0))
+            # The tool already aborted the install: nothing is left active.
+            self.assertEqual(self.lcrp.transact(port, self.lcrp.OP_ABORT).status, 4)
+        self.assertEqual(self.slot_a(4096), b"\xff" * 4096)
+        # Host side: the wrapper's default --slot-base refuses it before opening a port.
+        bad = self.work / "slot_b.launchcore.img"
+        bad.write_bytes(image)
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+            self.assertEqual(WRAPPER.main([str(self.work / "no-such-port"), str(bad)]), 2)
+        self.assertIn("refusing image", stderr.getvalue())
+
+    def test_oversized_image_refused_at_begin(self):
+        with self.open() as port:
+            response = self.lcrp.transact(port, self.lcrp.OP_BEGIN, SLOT_A_SIZE + 8)
+            self.assertNotEqual(response.status, 0)
+            self.assertEqual(self.lcrp.transact(port, self.lcrp.OP_DATA, 0, bytes(16)).status, 4)
+
+    def test_truncated_frame_times_out_and_install_restarts(self):
+        image = self.crosscheck.make_image(SLOT_A_BASE, 9000)
+        with self.open() as port:
+            self.lcrp.require_ok(self.lcrp.transact(port, self.lcrp.OP_BEGIN, len(image)), "BEGIN")
+            self.lcrp.require_ok(self.lcrp.transact(port, self.lcrp.OP_DATA, 0, image[:256]), "DATA")
+            # Cable pulled mid-frame: header and half the payload only.
+            port.write(self.lcrp.encode_frame(self.lcrp.OP_DATA, 256, image[256:512])[:100])
+            time.sleep(1.2)  # LAUNCHCORE_LCRP_FRAME_TIMEOUT_MS is 1000 ms
+            # The partial frame was dropped: the next frame is answered.
+            info = self.lcrp.require_ok(self.lcrp.transact(port, self.lcrp.OP_INFO), "INFO")
+            self.assertEqual(info.expected_offset, 256)
+            # Re-running the tool restarts the install from BEGIN.
+            self.lcrp.upload(port, image, info=info, slot_base=SLOT_A_BASE)
+            self.assertIn("pending_slot=0", self.finish(port))
+        self.assertEqual(self.slot_a(len(image)), image)
+
+    def test_reset_during_install_then_retry(self):
+        image = self.crosscheck.make_image(SLOT_A_BASE, 20000)
+        with self.open("--request-recovery") as port:
+            self.lcrp.require_ok(self.lcrp.transact(port, self.lcrp.OP_BEGIN, len(image)), "BEGIN")
+            for offset in range(0, 4096, 256):
+                self.lcrp.require_ok(self.lcrp.transact(port, self.lcrp.OP_DATA, offset,
+                                                        image[offset:offset + 256]), "DATA")
+            port.proc.kill()  # power lost mid-install; the flash file keeps the partial image
+            port.proc.wait()
+        with self.open() as port:
+            info = self.lcrp.require_ok(self.lcrp.transact(port, self.lcrp.OP_INFO), "INFO")
+            self.assertEqual(info.expected_offset, 0)
+            # FINISH without a fresh install is refused; nothing half-written is accepted.
+            self.assertNotEqual(self.lcrp.transact(port, self.lcrp.OP_FINISH).status, 0)
+            self.lcrp.upload(port, image, info=info, slot_base=SLOT_A_BASE)
+            self.assertIn("pending_slot=0 recovery_requested=0", self.finish(port))
+        self.assertEqual(self.slot_a(len(image)), image)
+
+    def test_silent_link_waits_without_answering(self):
+        with self.open() as port:
+            port.write(b"\x00garbage\xffLCR")
+            self.assertEqual(port.read(64), b"")
+            time.sleep(0.2)
+            self.assertIsNone(port.proc.poll())
+            self.assertEqual(self.lcrp.require_ok(self.lcrp.transact(port, self.lcrp.OP_INFO), "INFO").slot_size,
+                             SLOT_A_SIZE)
 
 
 if __name__ == "__main__":

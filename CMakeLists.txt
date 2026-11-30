@@ -259,6 +259,8 @@ add_executable(ActuationBoardBootloader
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/main.c"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/boot_jump.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/platform.c"
+    "${sedslaunchcore_SOURCE_DIR}/bootloader/src/recovery.c"
+    "${sedslaunchcore_SOURCE_DIR}/bootloader/src/recovery_lcrp.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/recovery_transport.c"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/storage.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/storage_internal_flash.c"
@@ -275,9 +277,15 @@ target_include_directories(ActuationBoardBootloader PRIVATE
     "${CMAKE_SOURCE_DIR}/Drivers/STM32G4xx_HAL_Driver/Inc"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/include"
 )
+# Recovery: LaunchCore's LCRP core over the board's UART4 transport. Board
+# options live in Bootloader/launchcore_config.h.
+option(ACTUATOR_RECOVERY_LISTEN_WINDOW
+    "Listen 300 ms on UART4 for a recovery host after every reset (delays every boot)" OFF)
 target_compile_definitions(ActuationBoardBootloader PRIVATE
     USE_HAL_DRIVER
     STM32G491xx
+    LAUNCHCORE_CONFIG_FILE="launchcore_config.h"
+    ACTUATOR_RECOVERY_LISTEN_WINDOW=$<BOOL:${ACTUATOR_RECOVERY_LISTEN_WINDOW}>
 )
 target_link_options(ActuationBoardBootloader PRIVATE
     -T "${LAUNCHCORE_BOOTLOADER_LINKER}"

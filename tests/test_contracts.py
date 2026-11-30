@@ -62,12 +62,13 @@ class FirmwareContracts(unittest.TestCase):
 
     def test_ota_is_delta_only_and_full_images_use_recovery(self):
         ota = (ROOT / "Core/Src/ota_stream.c").read_text()
-        recovery = (ROOT / "Bootloader/recovery_transport.c").read_text()
         cmake = (ROOT / "CMakeLists.txt").read_text()
         self.assertIn("launchcore_delta_update_begin", ota)
         self.assertNotIn("launchcore_recovery_install_begin", ota)
-        self.assertIn("launchcore_recovery_install_begin", recovery)
-        self.assertIn("RECOVERY_MAX_CHUNK 256u", recovery)
+        # Full images go through LaunchCore's LCRP recovery core.
+        self.assertIn("bootloader/src/recovery_lcrp.c", cmake)
+        self.assertIn("launchcore_lcrp_board_port",
+                      (ROOT / "Bootloader/recovery_transport.c").read_text())
         self.assertIn("--delta-slot-size", cmake)
         self.assertIn("ACTUATOR_DELTA_SIZE 0x00006000u",
                       (ROOT / "Bootloader/board_config.h").read_text())
