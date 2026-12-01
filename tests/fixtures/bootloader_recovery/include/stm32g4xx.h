@@ -14,6 +14,7 @@ extern fake_tim_t fake_tim2;
 extern fake_gpio_t fake_gpioc;
 extern fake_usart_t fake_uart4;
 extern fake_iwdg_t fake_iwdg;
+extern uint32_t SystemCoreClock;
 
 #define RCC (&fake_rcc)
 #define TIM2 (&fake_tim2)

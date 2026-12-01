@@ -1,5 +1,6 @@
 #include "board_config.h"
 #include "board_recovery_link.h"
+#include "launchcore/drivers/cortex_m_dwt.h"
 #include "launchcore/platform.h"
 #include "launchcore/provision.h"
 #include "launchcore/recovery_lcrp.h"
@@ -11,6 +12,7 @@ extern const launchcore_storage_driver_t launchcore_board_storage_driver;
 void platform_early_init(void)
 {
     platform_feed_watchdog();
+    launchcore_dwt_init();
     launchcore_storage_set_driver(&launchcore_board_storage_driver);
 }
 
@@ -71,10 +73,15 @@ bool platform_validate_app_vector(uint32_t vector_table_addr, uint32_t stack_poi
     return vector_ok && stack_ok && reset_ok;
 }
 
-/* The flash HAL only needs a monotonic timeout source in the bootloader. */
+/* HAL flash/ICACHE/HASH timeouts are milliseconds, so HAL_GetTick() is a
+ * real clock (DWT cycle counter at SystemCoreClock, the reset clock here).
+ * A counter that advanced once per call expired the HAL's 1 ms ICACHE
+ * invalidation wait after two polls and its 1 s flash wait after about a
+ * thousand: a metadata commit then reported an erase failure after erasing
+ * the page (DAQ, 2026-11-30). Feeding the watchdog here keeps long flash
+ * waits safe. */
 uint32_t HAL_GetTick(void)
 {
     platform_feed_watchdog();
-    static uint32_t tick;
-    return tick++;
+    return launchcore_dwt_millis(SystemCoreClock);
 }

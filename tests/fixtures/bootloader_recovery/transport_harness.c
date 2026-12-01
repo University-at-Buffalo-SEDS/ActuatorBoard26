@@ -27,6 +27,10 @@ uint32_t fake_uid[3] = {0x04030201u, 0x08070605u, 0x0C0B0A09u};
 static unsigned listen_calls;
 /* platform_system_reset() never returns; the harness only checks the hook. */
 void NVIC_SystemReset(void) { abort(); }
+/* Bootloader/platform.c's HAL_GetTick() reads LaunchCore's DWT clock. */
+uint32_t SystemCoreClock = 16000000u;
+void launchcore_dwt_init(void) {}
+uint32_t launchcore_dwt_millis(uint32_t core_hz) { (void)core_hz; return 0u; }
 const launchcore_storage_driver_t launchcore_board_storage_driver;
 void launchcore_storage_set_driver(const launchcore_storage_driver_t *driver) { (void)driver; }
 bool launchcore_lcrp_listen_after_reset(void)

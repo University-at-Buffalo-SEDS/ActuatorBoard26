@@ -59,7 +59,7 @@ endif()
 FetchContent_Declare(
     sedslaunchcore
     GIT_REPOSITORY https://github.com/University-at-Buffalo-SEDS/SEDSLaunchCore.git
-    GIT_TAG 4d11fbdf712db547bfe1cc6db82a9119d619dba9
+    GIT_TAG 5fc15d942b3be9f6815a59845f5a50721c6bf73b
     GIT_SHALLOW FALSE
 )
 FetchContent_GetProperties(sedslaunchcore)
@@ -323,6 +323,8 @@ add_executable(ActuationBoardBootloader
     "${LAUNCHCORE_CRC32_SOURCE}"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/main.c"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/boot_jump.c"
+    # HAL_GetTick() (Bootloader/platform.c): a real millisecond clock.
+    "${sedslaunchcore_SOURCE_DIR}/bootloader/drivers/cortex_m/dwt_tick.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/platform.c"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/recovery.c"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/recovery_lcrp.c"
@@ -380,7 +382,7 @@ set(ACTUATOR_BSP_CONFIG "${CMAKE_SOURCE_DIR}/Bootloader/board_config.h")
 foreach(ACTUATOR_LAYOUT_NAME IN ITEMS
         LAUNCHCORE_INTERNAL_FLASH_BASE LAUNCHCORE_INTERNAL_FLASH_SIZE LAUNCHCORE_BOOTLOADER_SIZE
         LAUNCHCORE_FLASH_ERASE_SIZE ACTUATOR_SLOT_A_BASE ACTUATOR_SLOT_A_SIZE
-        ACTUATOR_VECTOR_TABLE ACTUATOR_DELTA_SIZE ACTUATOR_METADATA0_BASE)
+        ACTUATOR_VECTOR_TABLE ACTUATOR_DELTA_SIZE ACTUATOR_METADATA0_BASE ACTUATOR_METADATA1_BASE)
     _launchcore_read_layout_define("${ACTUATOR_BSP_CONFIG}" ${ACTUATOR_LAYOUT_NAME} ${ACTUATOR_LAYOUT_NAME})
 endforeach()
 math(EXPR ACTUATOR_HEADER_SIZE "${ACTUATOR_VECTOR_TABLE} - ${ACTUATOR_SLOT_A_BASE}" OUTPUT_FORMAT HEXADECIMAL)
@@ -436,6 +438,10 @@ add_custom_command(
             --app "${ACTUATOR_APP_IMAGE}"
             --app-base "${ACTUATOR_SLOT_A_BASE}"
             --metadata-base "${ACTUATOR_METADATA0_BASE}"
+            # Both metadata pages in full (metadata1 erased): flashing the
+            # factory image clears an older record in either page.
+            --metadata1-base "${ACTUATOR_METADATA1_BASE}"
+            --metadata-size "${LAUNCHCORE_FLASH_ERASE_SIZE}"
             --output "${ACTUATOR_FACTORY_IMAGE}"
     DEPENDS ${CMAKE_PROJECT_NAME} ActuationBoardBootloader
             "${ACTUATOR_APP_IMAGE}" "${ACTUATOR_BOOTLOADER_BIN}"
