@@ -113,7 +113,7 @@ class FirmwareContracts(unittest.TestCase):
         self.assertIn("GIT_TAG ${SEDSNET_GIT_REF}", cmake)
         self.assertIn('set(SEDSNET_GIT_REF "main" CACHE STRING', (ROOT / "cmake/sedsnet_source.cmake").read_text())
         self.assertIn("FetchContent_Declare(\n    sedslaunchcore", cmake)
-        self.assertIn("GIT_TAG c5e4addeb0df653a82070d816d76b1743267c872", cmake)
+        self.assertIn("GIT_TAG 4d11fbdf712db547bfe1cc6db82a9119d619dba9", cmake)
         self.assertIn("launchcore_require_strict_api", cmake)
 
     def test_telemetry_callback_never_waits_forever_on_full_command_queue(self):
