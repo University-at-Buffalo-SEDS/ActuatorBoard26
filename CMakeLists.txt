@@ -242,6 +242,9 @@ set(SEDSNET_MAX_STACK_PAYLOAD "128" CACHE STRING "" FORCE)
 set(SEDSNET_MAX_QUEUE_BUDGET "8192" CACHE STRING
     "Bounded reliable/discovery history shared with the network peer" FORCE)
 set(SEDSNET_MAX_RECENT_RX_IDS "16" CACHE STRING "" FORCE)
+# SEDSnet 10 per-source anti-replay window for a leaf board's sources
+# (256: about 32 frames/s per source for 6 s, 72 B per source).
+set(SEDSNET_ENV_RX_REPLAY_WINDOW "256" CACHE STRING "" FORCE)
 # Fixed-capacity RX/TX queues (grow step 1.0): 512 bytes held only a handful
 # of entries, so a station status query's reply plus its end-to-end receipt
 # could find the TX queue full of entries it may not displace, and the receipt was
