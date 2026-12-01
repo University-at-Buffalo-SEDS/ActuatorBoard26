@@ -9,8 +9,15 @@ SEDSNet 4.0.31 uses final-destination ACKs to gate ordered streams across
 shared CAN and Gateway; retries preserve order without hop-level CAN sequencing.
 
 This firmware targets the STM32G491 and builds as a SEDS LaunchCore factory
-image. CMake fetches rolling SEDSNet `main` and the LaunchCore v1.0.0 release during
+image. CMake fetches rolling SEDSNet `main` and LaunchCore 3.0 (pinned commit) during
 configure; no Git submodules are required.
+
+The bootloader is a LaunchCore 3.0 signing bootloader: it installs and runs
+only images signed with the team key (`keys/seds-signing.pub`), so
+`./build.py build` signs the image and asks for the key passphrase;
+`--no-sign` builds a bench bootloader instead. See
+[docs/launchcore-security.md](docs/launchcore-security.md) for the layout,
+signing, provisioning and the flash profile.
 
 LaunchCore generates both GNU linker scripts directly from
 `Bootloader/board_config.h`. Named linker regions distinguish bootloader and
@@ -25,9 +32,9 @@ python3 build.py build --release
 
 The build produces:
 
-- `ActuationBoardBootloader.bin`: the 16 KiB LaunchCore bootloader region.
-- `ActuationBoard.launchcore.img`: the packaged application for Slot A at
-  `0x08004000` (vector table at `0x08004200`).
+- `ActuationBoardBootloader.bin`: the 32 KiB LaunchCore bootloader region.
+- `ActuationBoard.launchcore.img`: the packaged, signed application for Slot A
+  at `0x08008000` (vector table at `0x08008200`).
 - `ActuationBoard.factory.bin`: bootloader, confirmed application, and initial
   metadata in one image for a blank board.
 
@@ -92,12 +99,12 @@ The bootloader runs LaunchCore's LCRP recovery core
 millisecond clock. The link is 115200 8N1 with CRC-protected frames, strictly
 sequential offsets and 256-byte bounded chunks (8-byte aligned except the
 last). Recovery validates the complete packaged image (CRC32 and SHA-256)
-before marking slot A pending, clearing the recovery request and rebooting.
+and the image signature before marking slot A pending, clearing the recovery request and rebooting.
 
 `tools/launchcore_recover.py` runs LaunchCore's own host tool from the commit
 `CMakeLists.txt` pins (the configured build's fetched copy, `LAUNCHCORE_SOURCE`,
 or a one-time export into `build/host-deps`), so host and bootloader always
-match. It adds this board's slot-A base (`--slot-base 0x08004000`) so an image
+match. It adds this board's slot-A base (`--slot-base 0x08008000`) so an image
 linked for another address is refused before upload; the bootloader refuses it
 again at the first chunk. All LaunchCore options work, for example `--info`,
 `--abort`, `--chunk-size` and `--wait-for-bootloader`; see `--help`.

@@ -1,0 +1,139 @@
+# LaunchCore 3.0 security model
+
+ActuatorBoard26 runs the SEDS LaunchCore 3.0 security model (LaunchCore
+`c5e4add`, pinned in `CMakeLists.txt`): the bootloader checks an Ed25519
+signature on every application image it installs or boots, and trusts only
+the team signing key. LaunchCore's own documents describe the model in full:
+`docs/security_model.md`, `docs/key_management.md`, `docs/provisioning.md`
+and `docs/migration.md` in the pinned checkout
+(`build/<subdir>/_deps/sedslaunchcore-src/`).
+
+## What the bootloader checks
+
+- **Signing bootloader** (flight, the default build): the image header must
+  be signed by a built-in key; CRC-32, SHA-256 and the signature of the slot
+  are checked on every boot (`LAUNCHCORE_VERIFY_AT_BOOT`), and a slot that
+  fails is not run.
+- **No-sign bootloader** (bench, `--no-sign`): checks CRC-32 and SHA-256 but
+  no signature, and runs signed (flight) and unsigned images alike, so bench
+  boards can use the release artifacts. Never fly it.
+- `strings` on the bootloader binary tells them apart:
+  `LAUNCHCORE-SIGNING-ED25519` or `LAUNCHCORE-NO-SIGN-BENCH-BUILD`.
+
+Verifier: Monocypher (`LAUNCHCORE_ED25519_BACKEND=monocypher`, about 12-16 ms per check at 170 MHz). Hashing hardware: the STM32G4 CRC unit computes the image CRC-32 in the bootloader and the application (`crc32_stm32.c`); the G4 has no HASH peripheral, so SHA-256 stays in software.
+
+## Team key
+
+`keys/seds-signing.pub` is a copy of LaunchCore's `keys/seds-signing.pub`
+(the same file in every board repository): key id `0x8c831a93`, fingerprint
+`SHA256:931a838c8477e3bccb9dcf49d8ff39c3`. Every signing bootloader is built
+with it (`LAUNCHCORE_SIGNING_PUBLIC_KEYS`), and `tests/test_launchcore_security.py`
+checks its key id. The encrypted private key is not copied into this
+repository: images are signed with `keys/seds-signing.lckey` of the pinned
+LaunchCore checkout, or the file given with `--key-file`. Only the passphrase
+is secret; see LaunchCore's `docs/key_management.md`.
+
+## Building
+
+```sh
+./build.py build --release                 # flight: signing bootloader, signed image (asks for the passphrase)
+./build.py build --release --passphrase-fd 3  # passphrase from a pipe
+./build.py build --release --no-sign       # bench: no-sign bootloader, unsigned image
+./build.py test --all --release            # simulator qualification (throwaway key)
+```
+
+- **Flight** (default): CMake builds the signing bootloader and packages the
+  application unsigned; `build.py` then signs the image with
+  `tools/launchcore_sign.py image` and rebuilds the factory image from it.
+  The passphrase comes from `--passphrase-fd N`, `--passphrase-file F`
+  (mode 600), `LAUNCHCORE_KEY_PASSPHRASE_FD`/`_FILE`, the OS password store
+  (`tools/launchcore_keys.py remember --key-file <lckey>` in the LaunchCore
+  checkout; `--no-keyring` ignores it) or the terminal prompt. The OTA
+  `.seds` file is made from the signed image.
+- **Bench** (`--no-sign`): no-sign bootloader, image labelled unsigned
+  (`mkimage.py --no-sign`). Bench boards run signed flight images too.
+- **Simulator** (`build.py test --all`, and peers built by the network bay):
+  `SEDS_FIRMWARE_SIM_TEST=1` builds trust a throwaway key that CMake creates in
+  the build tree (`build/<subdir>/launchcore-test-key/`), and the image is
+  signed with it, so qualification exercises the signing bootloader without
+  the team passphrase. CMake refuses that key outside simulator builds.
+
+`cmake/launchcore_signing.py` holds this logic (the same file in every board
+repository).
+
+## Flash layout
+
+| Region | LaunchCore 2.x | LaunchCore 3.0 |
+| --- | --- | --- |
+| Bootloader | `0x08000000, 16 KiB` | `0x08000000, 32 KiB` |
+| Slot A (header 0x200) | `0x08004000, 464 KiB` | `0x08008000, 446 KiB` |
+| Vector table | `0x08004200` | `0x08008200` |
+| Provisioning record | `none` | `0x08077800, 2 KiB (new)` |
+| Delta | `0x08078000, 24 KiB` | `unchanged` |
+| Metadata 0/1 | `0x0807E000 / 0x0807E800` | `unchanged` |
+| Persistent store | `0x0807F000, 4 KiB` | `unchanged` |
+
+The bootloader region and slot A changed and a provisioning page was added after slot A; the delta region, metadata and persistent store kept their addresses. `Bootloader/board_config.h` is the source; the generated linker scripts, `VECT_TAB_OFFSET`, the CMake addresses, `sim/board.json` and `build.py` (which reads `board_config.h`) follow it, and `tests/test_launchcore_security.py` checks that they agree. The simulator layout gives the factory boot 1000 ms of virtual time (`factory_boot_ms`): verify-at-boot of a full slot does not fit the G4 default of 200 ms.
+
+## Sizes (Release)
+
+| | Before (LaunchCore 2.x, `a2f9369`) | After (3.0) |
+| --- | --- | --- |
+| Bootloader | 11,528 B of 16,384 (70.4 %) | 25,592 B of 32,768 (78.1 %) |
+| Application | 437,424 B of 474,624 (37,200 B free) | 438,044 B of 456,192 (18,148 B free, 96.0 %) |
+
+The bootloader carries LCRP revision 2 with provisioning on top of the Monocypher verifier. The application grew by 620 B (the CRC-unit backend replaces the software CRC-32).
+
+## Provisioning
+
+The bootloader keeps its UART4 LCRP recovery link (now LCRP revision 2), so it
+also installs **provisioning records** (LaunchCore `docs/provisioning.md`) into
+the 2 KiB page at `0x08077800`. Only the bootloader's copy of the storage
+driver may write that page (`ACTUATOR_STORAGE_WRITES_PROVISION=1` on the
+bootloader target); the application can read it but never erase it.
+`launchcore_platform_device_uid()` (Bootloader/platform.c) returns the
+STM32G4 96-bit UID, so the flash tool binds each blob to its MCU. A signing
+bootloader accepts only blobs signed by the team key, with a sequence higher
+than the stored one.
+
+`config/launchcore.flash.json` is the board profile for LaunchCore's
+`tools/launchcore_flash.py` (device id `0x479`, metadata pages 252-253,
+persistent-store pages 254-255, slot A `0x08008000`, UART4 recovery port,
+team public key, `device-name` entry; protection not configured):
+
+```sh
+LC=build/Release_Script/_deps/sedslaunchcore-src
+python3 $LC/tools/launchcore_flash.py --profile config/launchcore.flash.json --dry-run
+python3 $LC/tools/launchcore_flash.py --profile config/launchcore.flash.json \
+    --key-file $LC/keys/seds-signing.lckey --port /dev/ttyUSB0
+```
+
+Stage 1 writes the bootloader over SWD and erases the metadata pages, stage 2
+installs the signed image over LCRP, stage 3 sends a provisioning blob signed
+with the team key and bound to the UID, stage 4 checks its digest. The
+optional post-reset listen window stays off, so press RESET or use the SWD
+reset the tool issues.
+
+SEDSnet cryptography is disabled in this firmware and no end-to-end key is
+compiled in, so nothing moves out of the image today and the application does
+not read the record yet. Follow-up: when the E2E key is enabled, provision it
+(`--provision-entry e2e-key=secret:e2e-<vehicle>`) and read it with
+`launchcore_provision_get()` (compile `provision.c` into the application).
+`tools/launchcore_recover.py` keeps working for full-image recovery and
+refuses an image linked for another slot before opening the port; the signing
+bootloader refuses unsigned images at FINISH (status 7).
+
+## Hardware checks before flight (HITL)
+
+- [ ] Wired factory flash of the new layout (`./build.py flash --release --method stm32prog-cli`, factory image, persistent store erased): the bootloader region grew to 32 KiB and slot A moved to `0x08008000`, so a board running a 2.x image cannot be moved by OTA or an app-only flash.
+- [ ] `strings` on the flashed bootloader binary shows `LAUNCHCORE-SIGNING-ED25519`.
+- [ ] Signed boot: the team-key-signed factory image boots, the application confirms, ThreadX and CAN come up; boot is about 0.1-0.25 s slower (verify-at-boot of the whole image: CRC unit, software SHA-256, Monocypher).
+- [ ] Unsigned image refused: an app-only flash of a `--no-sign` (or test-key) image at `0x08008000` does not run; the board stays in the bootloader (LCRP recovery). Re-flash the signed image afterwards.
+- [ ] OTA: a delta `.seds` built from two signed images installs over the network and the new image boots and confirms.
+- [ ] Rollback: an OTA image that never confirms is rejected after the boot attempts and the previous signed image runs again.
+- [ ] Watchdog: with the IWDG option bytes in software mode the bootloader's verify time cannot trip the watchdog; confirm the option bytes (IWDG_SW) on one board.
+- [ ] Bench boards: a `--no-sign` bootloader runs the signed release image.
+- [ ] Factory flash through the bootloader with `config/launchcore.flash.json` (stages 1-4): CAPS reports signing mode ed25519, key id 0x8c831a93 and the MCU UID; the signed image installs; the provisioning blob commits and PROV_STATUS digest matches.
+- [ ] Recovery refuses an unsigned image: `tools/launchcore_recover.py` with a `--no-sign` image fails with status 7 and the board stays in recovery.
+- [ ] Provisioning refuses an unsigned blob and an older sequence; a resend of the same blob succeeds without a write.
+- [ ] Before raising protection, decide WRP/RDP for this board and add the option-byte assignments to the profile's `protect` (compare with `STM32_Programmer_CLI -c port=SWD -ob displ`).
