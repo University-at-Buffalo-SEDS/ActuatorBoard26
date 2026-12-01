@@ -1,7 +1,7 @@
 # LaunchCore 3.0 security model
 
 ActuatorBoard26 runs the SEDS LaunchCore 3.0 security model (LaunchCore
-`5fc15d9`, pinned in `CMakeLists.txt`): the bootloader checks an Ed25519
+3.0.0, `125b7db`, pinned in `CMakeLists.txt`): the bootloader checks an Ed25519
 signature on every application image it installs or boots, and trusts only
 the team signing key. LaunchCore's own documents describe the model in full:
 `docs/security_model.md`, `docs/key_management.md`, `docs/provisioning.md`
@@ -131,7 +131,7 @@ not read the record yet. Follow-up: when the E2E key is enabled, provision it
 refuses an image linked for another slot before opening the port; the signing
 bootloader refuses unsigned images at FINISH (status 7).
 
-## Factory flash, adoption and recovery (LaunchCore `5fc15d9`)
+## Factory flash, adoption and recovery (LaunchCore 3.0.0)
 
 On 2026-11-30 a DAQ factory flash left the board in the bootloader: the factory
 image's sequence-1 metadata record in metadata0 lost to a sequence-174 record
