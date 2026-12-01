@@ -1,4 +1,8 @@
 #include "board_clock_us.h"
+#include "sedsnet_link_estimate.h"
+/* CAN nominal bit rate: PCLK1 170 MHz / prescaler 2 / (1 + 19 + 4) tq: the fill CAN-FD bus,
+ * frames without bit-rate switch (main.c MX_FDCAN2_Init). */
+#define BOARD_CAN_NOMINAL_BIT_RATE 3541666U
 #include "can_tx_queue.h"
 #include "telemetry_event_clock.h"
 
@@ -1147,6 +1151,13 @@ static SedsResult init_telemetry_router_locked(void)
   {
     g_telemetry_init_error_code = TELEMETRY_INIT_ADD_CAN_SIDE_FAILED;
     g_can_side_id = -1;
+  }
+  if (g_can_side_id >= 0) {
+    /* SEDSnet 9 path scheduling: the CAN link's rate and one-way latency
+     * (sedsnet_link_estimate.h); measurement refines both. */
+    (void)seds_router_set_side_link_estimate(
+        r, g_can_side_id, SEDSNET_LINK_CAN_FD_RATE_BPS(BOARD_CAN_NOMINAL_BIT_RATE),
+        SEDSNET_LINK_CAN_LATENCY_US);
   }
 
   result = telemetry_configure_timesync_locked(r);

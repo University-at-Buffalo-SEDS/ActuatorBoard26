@@ -33,6 +33,10 @@
 #include "stepper_driver.h"
 #include "flight_state_cache.h"
 #include "board_recovery_boot.h"
+#include "board_boot_entropy.h"
+#ifdef TELEMETRY_ENABLED
+#include "sedsnet.h"
+#endif
 #include "board_bootstrap_storage.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -138,6 +142,11 @@ int main(void)
   (void)persistent_store_boot_begin();
   /* Establish recovery identity before cached state restore and control tasks. */
   (void)board_recovery_boot_generation();
+#ifdef TELEMETRY_ENABLED
+  /* SEDSnet 9: a new boot epoch for this boot's routers, from the boot
+   * generation just incremented (board_boot_entropy.h). Before any router. */
+  seds_set_boot_entropy(board_boot_entropy(board_recovery_boot_current()));
+#endif
   board_bootstrap_storage_probe_boot();
   flight_state_cache_restore();
   board_watchdog_start();

@@ -268,6 +268,16 @@ set(SEDSNET_ZSTD_LEAN ON CACHE BOOL
 set(SEDSNET_ZSTD_LTO ON CACHE BOOL
     "Compile SEDSnet's zstd for link-time optimisation" FORCE)
 set(SEDSNET_EMBEDDED_BUILD ON CACHE BOOL "" FORCE)
+# SEDSnet 9 multipath scheduling learns each side's one-way latency, drain
+# rate, loss and RX liveness (about 3.5 KB of flash). The sides' links are
+# also declared (seds_router_set_side_link_estimate) where they are created.
+set(SEDSNET_PATH_ESTIMATION ON CACHE BOOL
+    "Measure link latency/rate/loss/liveness for SEDSnet multipath scheduling" FORCE)
+# No packet FEC on this CAN-only board (the embedded default): the CAN link
+# rarely loses frames. Repairs a peer sends are dropped.
+set(SEDSNET_FEC OFF CACHE BOOL "" FORCE)
+set(SEDSNET_FEC_XOR OFF CACHE BOOL "" FORCE)
+set(SEDSNET_FEC_DECODE_XOR OFF CACHE BOOL "" FORCE)
 set(SEDSNET_ENABLE_CRYPTOGRAPHY OFF CACHE BOOL
     "Preserve the current unencrypted CAN deployment and reduce flash/RAM use" FORCE)
 
