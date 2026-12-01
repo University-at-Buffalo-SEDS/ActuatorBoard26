@@ -59,7 +59,7 @@ endif()
 FetchContent_Declare(
     sedslaunchcore
     GIT_REPOSITORY https://github.com/University-at-Buffalo-SEDS/SEDSLaunchCore.git
-    GIT_TAG a2f9369188b76af0461cba7fe820d12412ed567c
+    GIT_TAG c5e4addeb0df653a82070d816d76b1743267c872
     GIT_SHALLOW FALSE
 )
 FetchContent_GetProperties(sedslaunchcore)
@@ -70,6 +70,64 @@ endif()
 include(cmake/launchcore_strict_api.cmake)
 launchcore_require_strict_api("${sedslaunchcore_SOURCE_DIR}")
 include("${sedslaunchcore_SOURCE_DIR}/cmake/launchcore_stm32.cmake")
+include("${sedslaunchcore_SOURCE_DIR}/cmake/launchcore_crypto.cmake")
+
+# LaunchCore 3.0 security model (docs/security_model.md in LaunchCore).
+#   ON  (flight): the bootloader verifies an Ed25519 signature on every image it
+#       installs or boots, on every provisioning record and bootloader bundle,
+#       and trusts only LAUNCHCORE_SIGNING_PUBLIC_KEYS (the team key,
+#       keys/seds-signing.pub). build.py signs the packaged image.
+#   OFF (bench): the bootloader checks no signatures and runs signed (flight)
+#       and unsigned images alike; images are packaged with --no-sign.
+# Bootloader and application must agree, so this is one switch for both.
+option(LAUNCHCORE_SIGNING "Signing bootloader (OFF: no-sign bench bootloader)" ON)
+set(LAUNCHCORE_SIGNING_PUBLIC_KEYS "${CMAKE_SOURCE_DIR}/keys/seds-signing.pub" CACHE STRING
+    "Public keys (.pub, newest first) the signing bootloader trusts; the team key unless a test overrides it")
+set(LAUNCHCORE_ED25519_BACKEND "monocypher" CACHE STRING
+    "Ed25519 verifier of the signing bootloader: monocypher (fast) or compact (small, ~0.6 s per check)")
+set_property(CACHE LAUNCHCORE_ED25519_BACKEND PROPERTY STRINGS monocypher compact)
+option(LAUNCHCORE_SIGNING_TEST_KEY
+    "Simulator builds: trust a throwaway key created in the build tree instead of the team key" OFF)
+if(LAUNCHCORE_SIGNING)
+    set(LAUNCHCORE_SIGNING_VALUE 1)
+    set(LAUNCHCORE_TRUSTED_KEYS ${LAUNCHCORE_SIGNING_PUBLIC_KEYS})
+    if(LAUNCHCORE_SIGNING_TEST_KEY)
+        if(NOT SEDS_FIRMWARE_SIM_TEST)
+            message(FATAL_ERROR "LAUNCHCORE_SIGNING_TEST_KEY is for simulator builds only "
+                                "(SEDS_FIRMWARE_SIM_TEST=ON)")
+        endif()
+        execute_process(
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/cmake/launchcore_signing.py"
+                    make-test-key --launchcore "${sedslaunchcore_SOURCE_DIR}"
+                    --build-dir "${CMAKE_BINARY_DIR}"
+            OUTPUT_VARIABLE LAUNCHCORE_TEST_PUBLIC_KEY
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            RESULT_VARIABLE LAUNCHCORE_TEST_KEY_RESULT)
+        if(NOT LAUNCHCORE_TEST_KEY_RESULT EQUAL 0)
+            message(FATAL_ERROR "Could not create the simulator test signing key")
+        endif()
+        set(LAUNCHCORE_TRUSTED_KEYS "${LAUNCHCORE_TEST_PUBLIC_KEY}")
+    endif()
+    foreach(LAUNCHCORE_KEY IN LISTS LAUNCHCORE_TRUSTED_KEYS)
+        if(NOT LAUNCHCORE_KEY STREQUAL "${CMAKE_SOURCE_DIR}/keys/seds-signing.pub")
+            message(STATUS "LaunchCore: the bootloader trusts ${LAUNCHCORE_KEY}, NOT the team key "
+                           "keys/seds-signing.pub (test/simulator build; never flash it on a vehicle)")
+        endif()
+    endforeach()
+else()
+    set(LAUNCHCORE_SIGNING_VALUE 0)
+    launchcore_report_no_sign("ActuationBoardBootloader")
+endif()
+
+# Hashing hardware (LaunchCore migration step 7): the G4 CRC unit computes the
+# image CRC-32 in the bootloader and the application. The G4 has no HASH
+# peripheral, so SHA-256 stays in software.
+launchcore_select_crc32_backend(OUT LAUNCHCORE_CRC32_BACKEND_USED
+    FAMILY STM32G4
+    INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Device/ST/STM32G4xx/Include"
+                 "${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Include"
+    DEFINITIONS STM32G491xx
+    SOURCE_VAR LAUNCHCORE_CRC32_SOURCE)
 launchcore_generate_linker_scripts(
     BSP_CONFIG "${CMAKE_SOURCE_DIR}/Bootloader/board_config.h"
     LAYOUT_PREFIX ACTUATOR
@@ -83,7 +141,7 @@ include(cmake/packet_store.cmake)
 option(SEDSNET_COMPACT_PACKET_STORE "Use bounded SEDSnet packet stores" ON)
 include(cmake/tlsf_allocator.cmake)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
-    USER_VECT_TAB_ADDRESS VECT_TAB_OFFSET=0x00004200U
+    USER_VECT_TAB_ADDRESS VECT_TAB_OFFSET=0x00008200U
     FIRMWARE_USB_DEBUG_ENABLED=$<IF:$<CONFIG:Debug>,1,0>)
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
     -T "${LAUNCHCORE_APPLICATION_LINKER}"
@@ -98,7 +156,7 @@ add_subdirectory(cmake/stm32cubemx)
 # The Cortex-M4 assembly does not include tx_user.h, so set this on ThreadX.
 target_compile_definitions(ThreadX PRIVATE TX_ENABLE_WFI)
 target_compile_definitions(STM32_Drivers PRIVATE
-    USER_VECT_TAB_ADDRESS VECT_TAB_OFFSET=0x00004200U)
+    USER_VECT_TAB_ADDRESS VECT_TAB_OFFSET=0x00008200U)
 
 # Link directories setup
 target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
@@ -131,7 +189,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 )
 
 set(LAUNCHCORE_APP_RUNTIME_SOURCES
-    "${sedslaunchcore_SOURCE_DIR}/bootloader/src/crc32.c"
+    "${LAUNCHCORE_CRC32_SOURCE}"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/metadata.c"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/persist.c"
     "${sedslaunchcore_SOURCE_DIR}/update_lib/src/delta_update.c"
@@ -141,6 +199,7 @@ set(LAUNCHCORE_APP_RUNTIME_SOURCES
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/storage.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/storage_internal_flash.c")
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${LAUNCHCORE_APP_RUNTIME_SOURCES})
+target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE LAUNCHCORE_SIGNING=${LAUNCHCORE_SIGNING_VALUE})
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     "${CMAKE_SOURCE_DIR}/Bootloader"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/include"
@@ -243,18 +302,22 @@ set(LAUNCHCORE_CORE_SOURCES
     bootloader_update.c
     bundle.c
     delta.c
-    crc32.c
     image_validate.c
     metadata.c
     persist.c
+    provision.c
+    provision_install.c
     recovery_install.c
     sha256.c
+    signing_auth.c
+    signing_policy.c
 )
 list(TRANSFORM LAUNCHCORE_CORE_SOURCES
      PREPEND "${sedslaunchcore_SOURCE_DIR}/bootloader/src/")
 
 add_executable(ActuationBoardBootloader
     ${LAUNCHCORE_CORE_SOURCES}
+    "${LAUNCHCORE_CRC32_SOURCE}"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/main.c"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/boot_jump.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/platform.c"
@@ -285,17 +348,44 @@ target_compile_definitions(ActuationBoardBootloader PRIVATE
     STM32G491xx
     LAUNCHCORE_CONFIG_FILE="launchcore_config.h"
     ACTUATOR_RECOVERY_LISTEN_WINDOW=$<BOOL:${ACTUATOR_RECOVERY_LISTEN_WINDOW}>
+    # The bootloader's storage driver may write the provisioning page.
+    ACTUATOR_STORAGE_WRITES_PROVISION=1
 )
+if(LAUNCHCORE_SIGNING)
+    launchcore_enable_signing(TARGET ActuationBoardBootloader
+        KEYS ${LAUNCHCORE_TRUSTED_KEYS}
+        BACKEND ${LAUNCHCORE_ED25519_BACKEND})
+else()
+    target_compile_definitions(ActuationBoardBootloader PRIVATE LAUNCHCORE_SIGNING=0)
+endif()
 target_link_options(ActuationBoardBootloader PRIVATE
     -T "${LAUNCHCORE_BOOTLOADER_LINKER}"
     -Wl,-Map=ActuationBoardBootloader.map
     -Wl,--gc-sections
     -Wl,--print-memory-usage
+    # Keep the signing-mode marker ("LAUNCHCORE-SIGNING-ED25519" or
+    # "LAUNCHCORE-NO-SIGN-BENCH-BUILD") so `strings` on the binary tells them apart.
+    -Wl,--undefined=launchcore_signing_marker
 )
 target_link_libraries(ActuationBoardBootloader m)
 
 set(LAUNCHCORE_APP_VERSION "1.0.0" CACHE STRING
     "Version stored in the packaged LaunchCore application image")
+# Every address below comes from Bootloader/board_config.h, which the linker
+# scripts are generated from too.
+set(ACTUATOR_BSP_CONFIG "${CMAKE_SOURCE_DIR}/Bootloader/board_config.h")
+foreach(ACTUATOR_LAYOUT_NAME IN ITEMS
+        LAUNCHCORE_INTERNAL_FLASH_BASE LAUNCHCORE_INTERNAL_FLASH_SIZE LAUNCHCORE_BOOTLOADER_SIZE
+        LAUNCHCORE_FLASH_ERASE_SIZE ACTUATOR_SLOT_A_BASE ACTUATOR_SLOT_A_SIZE
+        ACTUATOR_VECTOR_TABLE ACTUATOR_DELTA_SIZE ACTUATOR_METADATA0_BASE)
+    _launchcore_read_layout_define("${ACTUATOR_BSP_CONFIG}" ${ACTUATOR_LAYOUT_NAME} ${ACTUATOR_LAYOUT_NAME})
+endforeach()
+math(EXPR ACTUATOR_HEADER_SIZE "${ACTUATOR_VECTOR_TABLE} - ${ACTUATOR_SLOT_A_BASE}" OUTPUT_FORMAT HEXADECIMAL)
+math(EXPR ACTUATOR_FIRMWARE_CAPACITY "${ACTUATOR_SLOT_A_SIZE} - ${ACTUATOR_HEADER_SIZE}")
+math(EXPR ACTUATOR_VECTOR_OFFSET "${ACTUATOR_VECTOR_TABLE} - ${LAUNCHCORE_INTERNAL_FLASH_BASE}")
+if(NOT ACTUATOR_VECTOR_OFFSET EQUAL 33280)  # 0x8200
+    message(FATAL_ERROR "VECT_TAB_OFFSET (0x00008200U above) must match ACTUATOR_VECTOR_TABLE")
+endif()
 set(ACTUATOR_APP_BIN "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.bin")
 set(ACTUATOR_APP_IMAGE
     "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.launchcore.img")
@@ -303,6 +393,14 @@ set(ACTUATOR_BOOTLOADER_BIN
     "${CMAKE_CURRENT_BINARY_DIR}/ActuationBoardBootloader.bin")
 set(ACTUATOR_FACTORY_IMAGE
     "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.factory.bin")
+# Signing builds package the image unsigned ("not yet signed"); build.py signs
+# it with the key tools and rebuilds factory-image, which then picks up the
+# signed image. No-sign builds label the image as unsigned on purpose.
+if(LAUNCHCORE_SIGNING)
+    set(ACTUATOR_IMAGE_SIGN_ARGS)
+else()
+    set(ACTUATOR_IMAGE_SIGN_ARGS --no-sign)
+endif()
 
 add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${CMAKE_PROJECT_NAME}>
@@ -310,28 +408,34 @@ add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
     COMMAND "${Python3_EXECUTABLE}" "${sedslaunchcore_SOURCE_DIR}/tools/mkimage.py"
             --input "${ACTUATOR_APP_BIN}"
             --output "${ACTUATOR_APP_IMAGE}"
-            --slot-base 0x08004000
-            --vector-table 0x08004200
-            --header-size 0x200
+            --elf $<TARGET_FILE:${CMAKE_PROJECT_NAME}>
+            --slot-base "${ACTUATOR_SLOT_A_BASE}"
+            --vector-table "${ACTUATOR_VECTOR_TABLE}"
+            --header-size "${ACTUATOR_HEADER_SIZE}"
+            --check-vectors error
             --version "${LAUNCHCORE_APP_VERSION}"
             --xip
+            ${ACTUATOR_IMAGE_SIGN_ARGS}
+    BYPRODUCTS "${ACTUATOR_APP_BIN}" "${ACTUATOR_APP_IMAGE}"
     VERBATIM
 )
 add_custom_command(TARGET ActuationBoardBootloader POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:ActuationBoardBootloader>
             "${ACTUATOR_BOOTLOADER_BIN}"
+    BYPRODUCTS "${ACTUATOR_BOOTLOADER_BIN}"
     VERBATIM
 )
 add_custom_command(
     OUTPUT "${ACTUATOR_FACTORY_IMAGE}"
     COMMAND "${Python3_EXECUTABLE}" "${sedslaunchcore_SOURCE_DIR}/tools/mkfactory.py"
             --bootloader "${ACTUATOR_BOOTLOADER_BIN}"
-            --bootloader-base 0x08000000
+            --bootloader-base "${LAUNCHCORE_INTERNAL_FLASH_BASE}"
             --app "${ACTUATOR_APP_IMAGE}"
-            --app-base 0x08004000
-            --metadata-base 0x0807E000
+            --app-base "${ACTUATOR_SLOT_A_BASE}"
+            --metadata-base "${ACTUATOR_METADATA0_BASE}"
             --output "${ACTUATOR_FACTORY_IMAGE}"
     DEPENDS ${CMAKE_PROJECT_NAME} ActuationBoardBootloader
+            "${ACTUATOR_APP_IMAGE}" "${ACTUATOR_BOOTLOADER_BIN}"
     VERBATIM
 )
 add_custom_target(factory-image ALL DEPENDS "${ACTUATOR_FACTORY_IMAGE}")
@@ -341,9 +445,9 @@ launchcore_add_memory_report(
     APPLICATION_TARGET ${CMAKE_PROJECT_NAME}
     BOOTLOADER_BINARY "${ACTUATOR_BOOTLOADER_BIN}"
     FIRMWARE_BINARY "${ACTUATOR_APP_BIN}"
-    BOOTLOADER_CAPACITY 0x4000
-    FIRMWARE_CAPACITY 0x73E00
-    TOTAL_FLASH_SIZE 0x80000)
+    BOOTLOADER_CAPACITY "${LAUNCHCORE_BOOTLOADER_SIZE}"
+    FIRMWARE_CAPACITY "${ACTUATOR_FIRMWARE_CAPACITY}"
+    TOTAL_FLASH_SIZE "${LAUNCHCORE_INTERNAL_FLASH_SIZE}")
 add_dependencies(factory-image launchcore-memory-report)
 
 set(LAUNCHCORE_DELTA_BASE_IMAGE "" CACHE FILEPATH
@@ -357,9 +461,9 @@ if(LAUNCHCORE_DELTA_BASE_IMAGE)
                 --base "${LAUNCHCORE_DELTA_BASE_IMAGE}"
                 --target "${ACTUATOR_APP_IMAGE}"
                 --output "${ACTUATOR_DELTA_IMAGE}"
-                --erase-size 0x800
-                --slot-size 0x74000
-                --delta-slot-size 0x6000
+                --erase-size "${LAUNCHCORE_FLASH_ERASE_SIZE}"
+                --slot-size "${ACTUATOR_SLOT_A_SIZE}"
+                --delta-slot-size "${ACTUATOR_DELTA_SIZE}"
         DEPENDS ${CMAKE_PROJECT_NAME} "${LAUNCHCORE_DELTA_BASE_IMAGE}"
         VERBATIM)
     add_custom_target(delta-image DEPENDS "${ACTUATOR_DELTA_IMAGE}")

@@ -21,6 +21,8 @@ static const launchcore_storage_layout_t layout = {
     .slot_erase_size = LAUNCHCORE_FLASH_ERASE_SIZE,
     .slot_b_is_delta = true,
     .supports_xip = true,
+    .provision_base = ACTUATOR_PROVISION_BASE,
+    .provision_size = ACTUATOR_PROVISION_SIZE,
 };
 
 static bool range_within(uint32_t addr, uint32_t len, uint32_t base, uint32_t size)
@@ -34,7 +36,13 @@ static bool writable_range(uint32_t addr, uint32_t len)
            range_within(addr, len, layout.slot_b_base, layout.slot_b_size) ||
            range_within(addr, len, layout.metadata0_base, layout.metadata_size) ||
            range_within(addr, len, layout.metadata1_base, layout.metadata_size) ||
-           range_within(addr, len, layout.persistent_data_base, layout.persistent_data_size);
+           range_within(addr, len, layout.persistent_data_base, layout.persistent_data_size)
+#if ACTUATOR_STORAGE_WRITES_PROVISION
+           /* Only the bootloader's copy of this driver writes the provisioning
+            * record; the application reads it and can never erase it. */
+           || range_within(addr, len, layout.provision_base, layout.provision_size)
+#endif
+           ;
 }
 
 static launchcore_storage_status_t storage_init(void) { return LAUNCHCORE_STORAGE_OK; }

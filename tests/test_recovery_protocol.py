@@ -8,6 +8,7 @@ serial port or hardware is used.
 """
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import os
@@ -28,9 +29,10 @@ WRAPPER = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 SPEC.loader.exec_module(WRAPPER)
 
-SLOT_A_BASE = 0x08004000
-SLOT_A_SIZE = 0x00074000
+SLOT_A_BASE = 0x08008000
+SLOT_A_SIZE = 0x0006F800
 DELTA_BASE = 0x08078000
+PROVISION_BASE = 0x08077800
 FLASH_BASE = 0x08000000
 FLASH_SIZE = 512 * 1024
 DEVICE_SOURCES = [
@@ -42,6 +44,17 @@ DEVICE_SOURCES = [
     "bootloader/src/metadata.c",
     "bootloader/src/sha256.c",
     "bootloader/src/storage.c",
+    "bootloader/src/signing_auth.c",
+    "bootloader/src/signing_policy.c",
+    "bootloader/src/provision.c",
+    "bootloader/src/provision_install.c",
+]
+# A signing device (LAUNCHCORE_SIGNING=1) adds the verifier and a key table.
+SIGNING_SOURCES = [
+    "bootloader/src/ed25519_verify.c",
+    "bootloader/src/ed25519_monocypher.c",
+    "third_party/monocypher/monocypher.c",
+    "third_party/monocypher/monocypher-ed25519.c",
 ]
 
 
@@ -61,7 +74,7 @@ class BoardDefaultsTests(unittest.TestCase):
     def test_slot_base_comes_from_board_config(self):
         self.assertEqual(WRAPPER.slot_a_base(), SLOT_A_BASE)
         self.assertEqual(WRAPPER.board_arguments(["/dev/ttyUSB0", "app.img"]),
-                         ["/dev/ttyUSB0", "app.img", "--slot-base", "0x08004000"])
+                         ["/dev/ttyUSB0", "app.img", "--slot-base", "0x08008000"])
 
     def test_explicit_slot_base_and_help_pass_through(self):
         for argv in (["/dev/ttyUSB0", "x.img", "--slot-base", "0x08010000"],
@@ -88,6 +101,23 @@ class BoardDefaultsTests(unittest.TestCase):
         self.assertEqual(tool.MAX_CHUNK, 256)
 
 
+def build_device(launchcore, output, signing, key_table=None):
+    """The board's recovery stack on the host, with the bootloader's storage
+    defines (ACTUATOR_STORAGE_WRITES_PROVISION) and signing mode."""
+    sources = [*DEVICE_SOURCES, *(SIGNING_SOURCES if signing else [])]
+    subprocess.run([compiler(), "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
+                    '-DLAUNCHCORE_CONFIG_FILE="launchcore_config.h"',
+                    f"-DLAUNCHCORE_SIGNING={1 if signing else 0}",
+                    "-DACTUATOR_STORAGE_WRITES_PROVISION=1",
+                    "-I", str(FIXTURE / "include"), "-I", str(ROOT / "Bootloader"),
+                    "-I", str(launchcore / "bootloader/include"),
+                    "-I", str(launchcore / "third_party/monocypher"),
+                    str(FIXTURE / "lcrp_pipe_device.c"), str(ROOT / "Bootloader/storage_internal_flash.c"),
+                    *[str(launchcore / source) for source in sources],
+                    *([str(key_table)] if key_table else []),
+                    "-o", str(output)], check=True)
+
+
 class RecoveryEndToEndTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -96,13 +126,8 @@ class RecoveryEndToEndTests(unittest.TestCase):
         cls.launchcore = WRAPPER.launchcore_source()
         cls.work = Path(tempfile.mkdtemp(prefix="actuator-recovery-e2e-"))
         cls.device = cls.work / "lcrp_pipe_device"
-        subprocess.run([compiler(), "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
-                        '-DLAUNCHCORE_CONFIG_FILE="launchcore_config.h"',
-                        "-I", str(FIXTURE / "include"), "-I", str(ROOT / "Bootloader"),
-                        "-I", str(cls.launchcore / "bootloader/include"),
-                        str(FIXTURE / "lcrp_pipe_device.c"), str(ROOT / "Bootloader/storage_internal_flash.c"),
-                        *[str(cls.launchcore / source) for source in DEVICE_SOURCES],
-                        "-o", str(cls.device)], check=True)
+        # The no-sign (bench) bootloader: these tests send unsigned images.
+        build_device(cls.launchcore, cls.device, signing=False)
         cls.lcrp = WRAPPER.load_tool(cls.launchcore)
         sys.modules["launchcore_recover"] = cls.lcrp
         cls.crosscheck = load_module("launchcore_lcrp_crosscheck", cls.launchcore / "tests/host/lcrp_crosscheck.py")
@@ -226,6 +251,118 @@ class RecoveryEndToEndTests(unittest.TestCase):
             self.assertIsNone(port.proc.poll())
             self.assertEqual(self.lcrp.require_ok(self.lcrp.transact(port, self.lcrp.OP_INFO), "INFO").slot_size,
                              SLOT_A_SIZE)
+
+
+
+
+class SigningRecoveryEndToEndTests(unittest.TestCase):
+    """The flight (signing) bootloader's recovery stack: unsigned images and
+    blobs, and those of a foreign key, are refused; a trusted key's install.
+    Keys are throwaway keys made here; the team key is never used."""
+
+    @classmethod
+    def setUpClass(cls):
+        if compiler() is None or os.name != "posix":
+            raise unittest.SkipTest("needs a POSIX host C compiler")
+        cls.launchcore = WRAPPER.launchcore_source()
+        cls.work = Path(tempfile.mkdtemp(prefix="actuator-signing-e2e-"))
+        cls.passphrase = cls.work / "passphrase"
+        cls.passphrase.write_text("throwaway test key passphrase " + os.urandom(8).hex() + "\n")
+        cls.passphrase.chmod(0o600)
+        cls.trusted = cls.make_key("trusted")
+        cls.foreign = cls.make_key("foreign")
+        public = bytes.fromhex(next(line for line in cls.trusted.with_suffix(".pub").read_text().splitlines()
+                                    if line.startswith("ed25519:")).split(":", 1)[1])
+        cls.key_id = int.from_bytes(hashlib.sha256(public).digest()[:4], "little")
+        table = cls.work / "keys.c"
+        table.write_text('#include "launchcore/signing.h"\n'
+                         "static const launchcore_public_key_t keys[] = {{{" +
+                         ",".join(f"0x{byte:02x}u" for byte in public) + "}}};\n"
+                         "const launchcore_public_key_t *launchcore_signing_public_keys(size_t *count)\n"
+                         "{ *count = 1u; return keys; }\n")
+        cls.device = cls.work / "lcrp_pipe_device_signing"
+        build_device(cls.launchcore, cls.device, signing=True, key_table=table)
+        cls.lcrp = WRAPPER.load_tool(cls.launchcore)
+        sys.modules["launchcore_recover"] = cls.lcrp
+        cls.crosscheck = load_module("launchcore_lcrp_crosscheck", cls.launchcore / "tests/host/lcrp_crosscheck.py")
+
+    @classmethod
+    def make_key(cls, name):
+        key = cls.work / f"{name}.lckey"
+        subprocess.run([sys.executable, str(cls.launchcore / "tools/launchcore_keys.py"), "new",
+                        "--key-file", str(key), "--passphrase-file", str(cls.passphrase), "--no-keyring",
+                        "--kdf-memory-mib", "64", "--kdf-iterations", "2", "--label", f"test {name}"],
+                       check=True, stdout=subprocess.DEVNULL)
+        return key
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.work, ignore_errors=True)
+
+    def setUp(self):
+        self.flash = Path(tempfile.mkstemp(dir=self.work, suffix=".flash")[1])
+
+    def sign(self, tool_args, key):
+        subprocess.run([sys.executable, str(self.launchcore / "tools/launchcore_sign.py"), *tool_args[:1],
+                        "--key-file", str(key), "--passphrase-file", str(self.passphrase), "--no-keyring",
+                        *tool_args[1:]], check=True, stdout=subprocess.DEVNULL)
+
+    def signed_image(self, key, size):
+        path = self.work / f"{key.stem}-{size}.img"
+        path.write_bytes(self.crosscheck.make_image(SLOT_A_BASE, size))
+        self.sign(["image", str(path)], key)
+        return path.read_bytes()
+
+    def open(self):
+        return self.crosscheck.PipeDevice(self.device, str(self.flash))
+
+    def test_caps_report_the_signing_mode_and_key(self):
+        with self.open() as port:
+            caps = self.lcrp.caps(port)
+            self.assertEqual(caps.signing_mode, 1)
+            self.assertEqual(caps.key_ids, (self.key_id,))
+            self.assertEqual(caps.slot_a_base, SLOT_A_BASE)
+            self.assertTrue(caps.provision)
+
+    def assert_install_refused(self, image):
+        with self.open() as port:
+            with self.assertRaises(self.lcrp.StatusError) as caught:
+                self.lcrp.upload(port, image, slot_base=SLOT_A_BASE)
+            self.assertEqual(caught.exception.status, 7)  # LAUNCHCORE_RECOVERY_ERR_SIGNATURE
+            self.lcrp.require_ok(self.lcrp.transact(port, self.lcrp.OP_RESET), "RESET")
+            code, err = port.finish()
+            self.assertEqual(code, 0, err)
+            self.assertNotIn("pending_slot=0", err)
+
+    def test_unsigned_image_is_refused(self):
+        self.assert_install_refused(self.crosscheck.make_image(SLOT_A_BASE, 6000))
+
+    def test_image_signed_by_a_foreign_key_is_refused(self):
+        self.assert_install_refused(self.signed_image(self.foreign, 6000))
+
+    def test_image_signed_by_the_trusted_key_installs(self):
+        image = self.signed_image(self.trusted, 9000)
+        with self.open() as port:
+            self.lcrp.upload(port, image, slot_base=SLOT_A_BASE)
+            code, err = port.finish()
+            self.assertEqual(code, 0, err)
+            self.assertIn("pending_slot=0", err)
+        data = self.flash.read_bytes()
+        self.assertEqual(data[SLOT_A_BASE - FLASH_BASE:SLOT_A_BASE - FLASH_BASE + len(image)], image)
+
+    def test_provisioning_needs_a_trusted_signature(self):
+        blob = self.work / "device.lcprov"
+        self.sign(["provision", "--sequence", "1", "--entry", "device-name=str:actuator-test",
+                   "--output", str(blob)], self.trusted)
+        with self.open() as port:
+            with self.assertRaises(self.lcrp.StatusError) as caught:
+                self.lcrp.provision(port, self.crosscheck.unsigned_provision_blob(1))
+            self.assertEqual(caught.exception.status, 7)
+            self.assertEqual(self.lcrp.provision_status(port).state, 0)
+            status = self.lcrp.provision(port, blob.read_bytes())
+            self.assertEqual((status.sequence, status.key_id), (1, self.key_id))
+        record = self.flash.read_bytes()[PROVISION_BASE - FLASH_BASE:PROVISION_BASE - FLASH_BASE + 4]
+        self.assertEqual(record, b"LCPR")
 
 
 if __name__ == "__main__":

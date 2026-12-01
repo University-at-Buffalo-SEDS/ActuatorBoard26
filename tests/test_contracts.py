@@ -40,9 +40,13 @@ class FirmwareContracts(unittest.TestCase):
                 r"#define (ACTUATOR_[A-Z0-9_]+) (0x[0-9A-Fa-f]+)u", config
             )
         }
+        # LaunchCore 3.0: a 32 KiB signing bootloader (Monocypher, LCRP with
+        # provisioning) and one 2 KiB provisioning page after slot A.
+        self.assertIn("#define LAUNCHCORE_BOOTLOADER_SIZE (32u * 1024u)", config)
         regions = [
-            (0x08000000, 0x4000, "bootloader"),
+            (0x08000000, 0x8000, "bootloader"),
             (values["ACTUATOR_SLOT_A_BASE"], values["ACTUATOR_SLOT_A_SIZE"], "slot A"),
+            (values["ACTUATOR_PROVISION_BASE"], values["ACTUATOR_PROVISION_SIZE"], "provisioning"),
             (values["ACTUATOR_DELTA_BASE"], values["ACTUATOR_DELTA_SIZE"], "delta"),
             (values["ACTUATOR_METADATA0_BASE"], 0x800, "metadata 0"),
             (values["ACTUATOR_METADATA1_BASE"], 0x800, "metadata 1"),
@@ -59,6 +63,35 @@ class FirmwareContracts(unittest.TestCase):
         self.assertIn("LAYOUT_PREFIX ACTUATOR", cmake)
         self.assertFalse((ROOT / "STM32G491XX_FLASH.ld").exists())
         self.assertFalse((ROOT / "Bootloader/linker_bootloader.ld").exists())
+
+    def test_provisioning_page_is_written_only_by_the_bootloader(self):
+        storage = (ROOT / "Bootloader/storage_internal_flash.c").read_text()
+        cmake = (ROOT / "CMakeLists.txt").read_text()
+        self.assertIn(".provision_base = ACTUATOR_PROVISION_BASE", storage)
+        self.assertIn("#if ACTUATOR_STORAGE_WRITES_PROVISION", storage)
+        bootloader = cmake[cmake.index("add_executable(ActuationBoardBootloader"):]
+        self.assertIn("ACTUATOR_STORAGE_WRITES_PROVISION=1", bootloader)
+        self.assertEqual(cmake.count("ACTUATOR_STORAGE_WRITES_PROVISION"), 1)
+        core = cmake[cmake.index("set(LAUNCHCORE_CORE_SOURCES"):cmake.index("add_executable(ActuationBoardBootloader")]
+        self.assertIn("provision_install.c", core)
+        self.assertIn("launchcore_platform_device_uid", (ROOT / "Bootloader/platform.c").read_text())
+
+    def test_flash_profile_matches_the_layout(self):
+        profile = json.loads((ROOT / "config/launchcore.flash.json").read_text())
+        config = (ROOT / "Bootloader/board_config.h").read_text()
+        values = {name: int(value, 0) for name, value in
+                  re.findall(r"#define (ACTUATOR_[A-Z0-9_]+) (0x[0-9A-Fa-f]+)u", config)}
+        self.assertEqual(int(profile["slot_a_base"], 16), values["ACTUATOR_SLOT_A_BASE"])
+        self.assertEqual(int(profile["bootloader"]["max_size"], 16), 0x8000)
+        page = lambda address: (address - 0x08000000) // 0x800
+        self.assertEqual(profile["erase_sectors"],
+                         [page(values["ACTUATOR_METADATA0_BASE"]), page(values["ACTUATOR_METADATA1_BASE"])])
+        self.assertEqual(profile["persist_sectors"],
+                         list(range(page(values["ACTUATOR_PERSIST_BASE"]),
+                                    page(values["ACTUATOR_PERSIST_BASE"] + values["ACTUATOR_PERSIST_SIZE"]))))
+        self.assertEqual(profile["signing"]["public_keys"], ["../keys/seds-signing.pub"])
+        self.assertTrue((ROOT / "config" / profile["signing"]["public_keys"][0]).is_file())
+        self.assertFalse(profile["protect"].get("allow_rdp2", False))
 
     def test_ota_is_delta_only_and_full_images_use_recovery(self):
         ota = (ROOT / "Core/Src/ota_stream.c").read_text()
@@ -80,7 +113,7 @@ class FirmwareContracts(unittest.TestCase):
         self.assertIn("GIT_TAG ${SEDSNET_GIT_REF}", cmake)
         self.assertIn('set(SEDSNET_GIT_REF "main" CACHE STRING', (ROOT / "cmake/sedsnet_source.cmake").read_text())
         self.assertIn("FetchContent_Declare(\n    sedslaunchcore", cmake)
-        self.assertIn("GIT_TAG a2f9369188b76af0461cba7fe820d12412ed567c", cmake)
+        self.assertIn("GIT_TAG c5e4addeb0df653a82070d816d76b1743267c872", cmake)
         self.assertIn("launchcore_require_strict_api", cmake)
 
     def test_telemetry_callback_never_waits_forever_on_full_command_queue(self):

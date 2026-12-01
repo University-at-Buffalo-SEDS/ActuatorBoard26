@@ -1,0 +1,15 @@
+{
+  "name": "actuator-board26",
+  "device_id": "0x479",
+  "programmer": {"tool": "stm32cubeprogrammer", "connect": "port=SWD mode=UR"},
+  "bootloader": {"file": "../build/Release_Script/ActuationBoardBootloader.bin",
+                 "address": "0x08000000", "max_size": "0x8000"},
+  "erase_sectors": [252, 253],
+  "persist_sectors": [254, 255],
+  "slot_a_base": "0x08008000",
+  "app": "../build/Release_Script/ActuationBoard.launchcore.img",
+  "recovery": {"port": "/dev/ttyUSB0", "baud": 115200, "wait": 30},
+  "signing": {"public_keys": ["../keys/seds-signing.pub"]},
+  "provision": {"entries": ["device-name=str:actuator-board26"]},
+  "protect": {}
+}

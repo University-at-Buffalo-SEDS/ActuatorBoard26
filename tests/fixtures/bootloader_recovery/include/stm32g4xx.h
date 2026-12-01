@@ -44,3 +44,7 @@ extern fake_iwdg_t fake_iwdg;
 #define USART_ICR_ORECF (1u << 3)
 
 void NVIC_SystemReset(void);
+
+/* The 96-bit unique ID (UID_BASE on the part) for the provisioning hook. */
+extern uint32_t fake_uid[3];
+#define UID_BASE ((uintptr_t)fake_uid)

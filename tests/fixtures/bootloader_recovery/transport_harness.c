@@ -8,18 +8,21 @@
  */
 #include "board_recovery_link.h"
 #include "launchcore/platform.h"
+#include "launchcore/provision.h"
 #include "launchcore/recovery_lcrp.h"
 #include "launchcore/storage.h"
 #include "stm32g4xx.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 fake_rcc_t fake_rcc;
 fake_tim_t fake_tim2;
 fake_gpio_t fake_gpioc;
 fake_usart_t fake_uart4;
 fake_iwdg_t fake_iwdg;
+uint32_t fake_uid[3] = {0x04030201u, 0x08070605u, 0x0C0B0A09u};
 
 static unsigned listen_calls;
 /* platform_system_reset() never returns; the harness only checks the hook. */
@@ -130,6 +133,12 @@ int main(void)
     fake_rcc.APB1ENR1 = 0xFFFFFFFFu;
     platform_deinit_before_jump();
     assert(fake_rcc.APB1ENR1 == 0xFFFFFFFFu);
+    /* Provisioning binds blobs to the 96-bit UID, little endian, zero padded. */
+    uint8_t uid[LAUNCHCORE_PROVISION_UID_SIZE];
+    memset(uid, 0xAA, sizeof(uid));
+    assert(launchcore_platform_device_uid(uid));
+    for (uint32_t i = 0u; i < 12u; ++i) assert(uid[i] == (uint8_t)(i + 1u));
+    for (uint32_t i = 12u; i < sizeof(uid); ++i) assert(uid[i] == 0u);
     puts("recovery transport hooks: ok");
     return 0;
 }

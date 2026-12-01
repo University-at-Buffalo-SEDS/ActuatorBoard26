@@ -1,6 +1,7 @@
 #include "board_config.h"
 #include "board_recovery_link.h"
 #include "launchcore/platform.h"
+#include "launchcore/provision.h"
 #include "launchcore/recovery_lcrp.h"
 #include "launchcore/storage.h"
 #include "stm32g4xx.h"
@@ -40,6 +41,21 @@ void platform_system_reset(void)
 }
 
 uint32_t platform_get_reset_reason(void) { return RCC->CSR; }
+
+/* The STM32G4 96-bit unique ID (UID_BASE, RM0440 48.1), zero padded to 16
+ * bytes: provisioning blobs bound to this MCU name it (LCRP CAPS reports it). */
+bool launchcore_platform_device_uid(uint8_t uid[LAUNCHCORE_PROVISION_UID_SIZE])
+{
+    const volatile uint32_t *words = (const volatile uint32_t *)UID_BASE;
+    for (uint32_t i = 0u; i < LAUNCHCORE_PROVISION_UID_SIZE; ++i) uid[i] = 0u;
+    for (uint32_t word = 0u; word < 3u; ++word) {
+        const uint32_t value = words[word];
+        for (uint32_t byte = 0u; byte < 4u; ++byte) {
+            uid[word * 4u + byte] = (uint8_t)(value >> (8u * byte));
+        }
+    }
+    return true;
+}
 void platform_feed_watchdog(void) { IWDG->KR = 0xAAAAU; }
 
 bool platform_validate_app_vector(uint32_t vector_table_addr, uint32_t stack_pointer,
