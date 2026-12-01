@@ -288,6 +288,16 @@ failed:
 }
 
 static can_bus_rx_frame_t g_rx_ring[CAN_BUS_RX_RING_DEPTH];
+#ifdef SEDS_FIRMWARE_SIM_TEST
+/* Simulator-only receive accounting: ring depth and each way link
+ * reassembly drops a frame (can_link.h results; expired partial packets). */
+volatile uint32_t g_sim_can_ring_high_water __attribute__((used));
+volatile uint32_t g_sim_can_link_malformed __attribute__((used));
+volatile uint32_t g_sim_can_link_orphan __attribute__((used));
+volatile uint32_t g_sim_can_link_restart __attribute__((used));
+volatile uint32_t g_sim_can_link_oversize __attribute__((used));
+volatile uint32_t g_sim_can_link_expired __attribute__((used));
+#endif
 
 static inline uint16_t rb_next(uint16_t v) {
   v++;
@@ -331,6 +341,12 @@ static inline void rb_push(uint32_t std_id, const uint8_t *data, uint8_t len) {
 
   __DMB(); // publish slot before updating head (release)
   g_rx_head = rb_next(h);
+#ifdef SEDS_FIRMWARE_SIM_TEST
+  {
+    const uint32_t depth = (uint32_t)((g_rx_head + CAN_BUS_RX_RING_DEPTH - g_rx_tail) % CAN_BUS_RX_RING_DEPTH);
+    if (depth > g_sim_can_ring_high_water) g_sim_can_ring_high_water = depth;
+  }
+#endif
 }
 
 // Pop frame in thread context
@@ -383,6 +399,9 @@ static void reasm_expire_old(uint32_t now_ms)
 {
   const unsigned expired =
       can_link_expire(g_reasm, CAN_BUS_REASM_SLOTS, now_ms, CAN_BUS_REASM_TIMEOUT_MS);
+#ifdef SEDS_FIRMWARE_SIM_TEST
+  g_sim_can_link_expired += expired;
+#endif
   (void)expired;
 }
 
@@ -423,6 +442,12 @@ static void handle_rx_frame(const can_bus_rx_frame_t *f, uint32_t now_ms)
   size_t len = 0U;
   const int result = can_link_rx(g_reasm, CAN_BUS_REASM_SLOTS, f->std_id, f->data,
                                  f->len, now_ms, &packet, &len);
+#ifdef SEDS_FIRMWARE_SIM_TEST
+  if (result == CAN_LINK_RX_MALFORMED) ++g_sim_can_link_malformed;
+  else if (result == CAN_LINK_RX_ORPHAN) ++g_sim_can_link_orphan;
+  else if (result == CAN_LINK_RX_RESTART) ++g_sim_can_link_restart;
+  else if (result == CAN_LINK_RX_OVERSIZE) ++g_sim_can_link_oversize;
+#endif
   if (result != CAN_LINK_RX_COMPLETE) return;
   g_can_rx_us = can_bus_frame_rx_us(f);
   can_bus_notify_rx(packet, len);

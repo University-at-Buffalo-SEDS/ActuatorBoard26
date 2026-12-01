@@ -32,3 +32,24 @@ This fallback covers SEDSnet source retrieval. Offline builds also require the
 other firmware dependencies, Rust crates and toolchains already on disk.
 Reconfiguring (including through build.py) checks main; a bare incremental
 `cmake --build` does not poll the network unless it triggers reconfiguration.
+
+## Queue sizing
+
+`SEDSNET_ENV_STARTING_QUEUE_SIZE` (with `SEDSNET_ENV_QUEUE_GROW_STEP` 1.0) fixes
+the RX and TX queue capacity at router creation; the bytes are divided by the
+queue entry size, not by frame size. At 512 bytes the TX queue held only a few
+entries: when the station's status queries arrived in a burst, the reply was
+queued but its end-to-end receipt was refused (`priority queue saturated`, seen
+by the router as an ingress `SEDS_IO` after the recovery handler had run). The
+station retried that query for its whole retry span without a receipt, and the
+full-bay network stage waited 6 to 11 s for that traffic before its
+managed-variable rounds. The queues are 2048 bytes, like the Valve and Gateway
+boards; the SEDSnet pool low water in the full-bay simulation is about 6.8 KB.
+
+Simulator builds export the split of ingress refusals
+(`telemetry_rx_io_errors`, `telemetry_rx_deserialize_errors`,
+`telemetry_rx_other_errors`), the CAN receive ring high water and each way CAN
+link reassembly drops a frame (`can_link_orphans`, `can_link_restarts`,
+`can_link_malformed`, `can_link_oversize`, `can_link_expired`). They carry no
+thresholds: an orphan followed by a restart on one stream means its frames
+arrived out of order.

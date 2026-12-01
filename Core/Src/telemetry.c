@@ -121,6 +121,13 @@ volatile uint32_t g_sim_heartbeat_wire_tx = 0U;
 volatile uint32_t g_telemetry_rx_packets = 0U;
 volatile uint32_t g_telemetry_rx_errors = 0U;
 volatile int32_t g_telemetry_rx_last_error = SEDS_OK;
+#ifdef SEDS_FIRMWARE_SIM_TEST
+/* Simulator-only split of router ingress refusals. SEDS_IO after a local
+ * handler accepted a reliable frame means its receipt was not queued. */
+volatile uint32_t g_sim_rx_err_io __attribute__((used));
+volatile uint32_t g_sim_rx_err_deserialize __attribute__((used));
+volatile uint32_t g_sim_rx_err_other __attribute__((used));
+#endif
 volatile uint32_t g_telemetry_timesync_poll_errors = 0U;
 /* Read-only ST-Link probes distinguish command execution, enqueue rejection,
  * and queue service errors without adding traffic to a failing return path. */
@@ -758,6 +765,11 @@ static void rx_asynchronous_locked(const uint8_t *bytes, size_t len)
   {
     g_telemetry_rx_errors++;
     g_telemetry_rx_last_error = result;
+#ifdef SEDS_FIRMWARE_SIM_TEST
+    if (result == SEDS_IO) ++g_sim_rx_err_io;
+    else if (result == SEDS_DESERIALIZE) ++g_sim_rx_err_deserialize;
+    else ++g_sim_rx_err_other;
+#endif
   }
   else
   {

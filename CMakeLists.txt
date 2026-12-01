@@ -242,7 +242,15 @@ set(SEDSNET_MAX_STACK_PAYLOAD "128" CACHE STRING "" FORCE)
 set(SEDSNET_MAX_QUEUE_BUDGET "8192" CACHE STRING
     "Bounded reliable/discovery history shared with the network peer" FORCE)
 set(SEDSNET_MAX_RECENT_RX_IDS "16" CACHE STRING "" FORCE)
-set(SEDSNET_ENV_STARTING_QUEUE_SIZE "512" CACHE STRING "" FORCE)
+# Fixed-capacity RX/TX queues (grow step 1.0): 512 bytes held only a handful
+# of entries, so a station status query's reply plus its end-to-end receipt
+# could find the TX queue full of entries it may not displace, and the receipt was
+# refused ("priority queue saturated"); the station then retried that query
+# until it exhausted. 2048 bytes matches the Valve and Gateway boards and costs
+# about 3 KB of the SEDSnet pool, whose low water stays above 6 KB in the
+# full-bay simulation.
+set(SEDSNET_ENV_STARTING_QUEUE_SIZE "2048" CACHE STRING
+    "Hold a reply and its receipt during station query bursts" FORCE)
 set(SEDSNET_ENV_QUEUE_GROW_STEP "1.0" CACHE STRING "" FORCE)
 set(SEDSNET_ENV_PAYLOAD_COMPRESS_THRESHOLD "30" CACHE STRING "" FORCE)
 include("${CMAKE_SOURCE_DIR}/cmake/sedsnet_profile.cmake")
