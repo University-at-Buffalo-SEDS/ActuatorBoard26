@@ -80,7 +80,7 @@ def launchcore_source(root: Path = ROOT) -> Path:
     if pin is None:
         raise RuntimeError("CMakeLists.txt does not pin SEDSLaunchCore to a commit")
     commit = pin[1]
-    for source in sorted(root.glob("build/*/_deps/sedslaunchcore-src")):
+    for source in sorted([*root.glob("build/*/_deps/sedslaunchcore-src"), *root.glob(".deps/launchcore-*")]):
         if (source / "tools" / "launchcore_recover.py").is_file() and _head(source) == commit:
             return source.resolve()
     exported = sdk.materialize_pinned_dependency(root, "sedslaunchcore")

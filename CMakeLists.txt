@@ -56,16 +56,31 @@ endif()
 # Fetch LaunchCore's stable release and rolling SEDSNet main. Keep FetchContent
 # connected so configuring picks up newly validated networking fixes.
 
+# LaunchCore (bootloader) stays pinned to one commit. Its source is cached in
+# .deps/ at the repository root (outside build/, so it survives `build.py
+# clean`): with that commit already there, no network is needed.
+if(NOT DEFINED SEDS_DEPS_DIR)
+    set(SEDS_DEPS_DIR "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH
+        "Persistent cache of fetched dependency sources (SEDSnet, LaunchCore)")
+endif()
+set(_launchcore_tag 125b7dbfc24bb26b0c782a82b4ac257d8ae9e90c)
+set(_launchcore_cache "${SEDS_DEPS_DIR}/launchcore-${_launchcore_tag}")
+if(NOT FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE AND EXISTS "${_launchcore_cache}/cmake/launchcore_stm32.cmake")
+    set(FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE "${_launchcore_cache}")
+endif()
 FetchContent_Declare(
     sedslaunchcore
     GIT_REPOSITORY https://github.com/University-at-Buffalo-SEDS/SEDSLaunchCore.git
     GIT_TAG 125b7dbfc24bb26b0c782a82b4ac257d8ae9e90c
+    SOURCE_DIR "${_launchcore_cache}"
     GIT_SHALLOW FALSE
 )
 FetchContent_GetProperties(sedslaunchcore)
 if(NOT sedslaunchcore_POPULATED)
     FetchContent_Populate(sedslaunchcore)
 endif()
+# build.py and the tools read this to find LaunchCore (signing keys, mkdelta).
+set(SEDS_LAUNCHCORE_SOURCE_DIR "${sedslaunchcore_SOURCE_DIR}" CACHE INTERNAL "LaunchCore source in use")
 
 include(cmake/launchcore_strict_api.cmake)
 launchcore_require_strict_api("${sedslaunchcore_SOURCE_DIR}")
@@ -312,7 +327,27 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(sedsnet)
 configure_file("${SEDSNET_SCHEMA_FILE}"
                "${sedsnet_SOURCE_DIR}/telemetry_config.json" COPYONLY)
-file(TOUCH "${sedsnet_SOURCE_DIR}/build.rs")
+# build.rs reads the schema and SEDSNET_* settings; touching it makes Cargo
+# rerun it and rebuild SEDSnet. Only when those inputs (or the selected
+# source) changed since this build directory last built it, not every configure.
+file(SHA256 "${SEDSNET_SCHEMA_FILE}" _sedsnet_schema_sha)
+get_cmake_property(_sedsnet_all_vars VARIABLES)
+set(_sedsnet_inputs "${sedsnet_SOURCE_DIR}|${_sedsnet_schema_sha}")
+foreach(_v IN LISTS _sedsnet_all_vars)
+    if(_v MATCHES "^SEDSNET_" AND NOT _v STREQUAL "SEDSNET_DIR")
+        string(APPEND _sedsnet_inputs "|${_v}=${${_v}}")
+    endif()
+endforeach()
+string(SHA256 _sedsnet_inputs_sha "${_sedsnet_inputs}")
+set(_sedsnet_stamp "${CMAKE_BINARY_DIR}/sedsnet-inputs.sha256")
+set(_sedsnet_stamp_old "")
+if(EXISTS "${_sedsnet_stamp}")
+    file(READ "${_sedsnet_stamp}" _sedsnet_stamp_old)
+endif()
+if(NOT _sedsnet_stamp_old STREQUAL _sedsnet_inputs_sha)
+    file(TOUCH "${sedsnet_SOURCE_DIR}/build.rs")
+    file(WRITE "${_sedsnet_stamp}" "${_sedsnet_inputs_sha}")
+endif()
 target_link_libraries(${CMAKE_PROJECT_NAME} sedsnet::sedsnet)
 add_dependencies(${CMAKE_PROJECT_NAME} sedsnet_build)
 endif()

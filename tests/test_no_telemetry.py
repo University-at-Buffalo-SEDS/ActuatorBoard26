@@ -19,12 +19,20 @@ def cached_source(name, env):
     explicit = os.environ.get(env)
     if explicit and (Path(explicit) / "CMakeLists.txt").is_file():
         return Path(explicit)
+    # First the source a configured build recorded as in use (.deps/<name>-<pin>,
+    # SEDS_<NAME>_SOURCE_DIR): never an older pin left in another build dir.
+    for cache in sorted(ROOT.glob("build/*/CMakeCache.txt"), key=lambda c: c.stat().st_mtime, reverse=True):
+        recorded = re.search(r"(?m)^SEDS_" + name.upper().replace("SEDS", "", 1) + r"_SOURCE_DIR:[^=\r\n]*=([^\r\n]+)$",
+                             cache.read_text())
+        if recorded and (Path(recorded.group(1)) / "CMakeLists.txt").is_file():
+            return Path(recorded.group(1))
     for cache in sorted(ROOT.glob("build/*/CMakeCache.txt")):
         values = dict(re.findall(r"(?m)^([A-Za-z_][A-Za-z0-9_]*):[^=\r\n]*=([^\r\n]*)$", cache.read_text()))
         candidates = []
         override = values.get("FETCHCONTENT_SOURCE_DIR_" + name.upper())
         if override:
             candidates.append(Path(override))
+
         base = values.get("FETCHCONTENT_BASE_DIR")
         if base:
             candidates.append(Path(base) / (name + "-src"))
