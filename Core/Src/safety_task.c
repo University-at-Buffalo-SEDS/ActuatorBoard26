@@ -21,7 +21,10 @@ TX_THREAD safety_task_thread;
 #define SAFETY_ADC_CHANNEL_COUNT 3U
 #define SAFETY_ADC_DMA_FRAME_COUNT 1U
 #define SAFETY_ADC_DMA_BUFFER_COUNT (SAFETY_ADC_CHANNEL_COUNT * SAFETY_ADC_DMA_FRAME_COUNT)
-#define SAFETY_HEARTBEAT_TIMEOUT_MS 5000ULL
+/* Station lost: drives off at THREAD_COMM_LINK_CLOSE_MS, Abort at LINK_ABORT.
+ * Never heard above Idle: Abort at INITIAL. */
+#define SAFETY_LINK_ABORT_MS 10000ULL
+#define SAFETY_INITIAL_HEARTBEAT_MS 5000ULL
 #define SAFETY_CHECK_PERIOD_TICKS ((TX_TIMER_TICKS_PER_SECOND + 19U) / 20U)
 #define SAFETY_ADC_MISMATCH_LIMIT 10U
 #define SAFETY_ADC_COUNTS_MAX 4095U
@@ -307,45 +310,31 @@ static void safety_check_heartbeat(void)
     const uint64_t now_ms = safety_now_ms();
     const uint8_t flight_state = thread_comm_get_flight_state();
 
-    /* Idle has no active filling operation to abandon on heartbeat loss.
-     * Keep the shared ADC/active-state policy and retained abort latch intact. */
-    if (flight_state <= ACTUATOR_FLIGHT_STATE_IDLE ||
-        flight_state >= ACTUATOR_FLIGHT_STATE_LAUNCH)
-    {
-        safety_heartbeat_missing_since_ms = 0ULL;
-        return;
-    }
+    const uint8_t heard = last_heartbeat_ms != 0ULL;
 
-    if (last_heartbeat_ms != 0ULL)
-    {
-        safety_heartbeat_missing_since_ms = 0ULL;
-        if ((now_ms >= last_heartbeat_ms) &&
-            ((now_ms - last_heartbeat_ms) >= SAFETY_HEARTBEAT_TIMEOUT_MS))
-        {
-            safety_heartbeat_timeout_count++;
-            const uint64_t origin_utc = telemetry_event_clock_snapshot();
-            if (thread_comm_request_local_abort(SAFETY_ABORT_HEARTBEAT, now_ms, last_heartbeat_ms, flight_state, 0U, origin_utc, 1U)) {
-                /* Retained Abort is consumed by the control owner; do not
-                 * mutate a later recovered sequence from this producer. */
-            }
-        }
-        return;
-    }
-
-    if (safety_heartbeat_missing_since_ms == 0ULL)
+    /* Heartbeats are ignored while Abort is latched, so the time restarts
+     * when supervision does. */
+    if (flight_state >= ACTUATOR_FLIGHT_STATE_LAUNCH || thread_comm_get_abort() != 0U ||
+        (!heard && flight_state <= ACTUATOR_FLIGHT_STATE_IDLE))
     {
         safety_heartbeat_missing_since_ms = now_ms;
         return;
     }
+    const uint64_t since_ms = last_heartbeat_ms > safety_heartbeat_missing_since_ms
+                                  ? last_heartbeat_ms : safety_heartbeat_missing_since_ms;
+    const uint64_t age_ms = now_ms > since_ms ? now_ms - since_ms : 0ULL;
 
-    if ((now_ms - safety_heartbeat_missing_since_ms) >= SAFETY_HEARTBEAT_TIMEOUT_MS)
-    {
-        safety_heartbeat_timeout_count++;
-        const uint64_t origin_utc = telemetry_event_clock_snapshot();
-        if (thread_comm_request_local_abort(SAFETY_ABORT_INITIAL_HEARTBEAT, now_ms, last_heartbeat_ms, flight_state, 0U, origin_utc, 1U)) {
-            /* Control owner observes the retained Abort and owns safe outputs. */
-        }
-    }
+    if (heard && age_ms >= THREAD_COMM_LINK_CLOSE_MS)
+        (void)thread_comm_link_loss_close(last_heartbeat_ms);
+
+    /* Startup/Idle with nothing closed by this loss: a station restart must not
+     * latch an Abort. Test Fire fills at Idle. */
+    if (age_ms < (heard ? SAFETY_LINK_ABORT_MS : SAFETY_INITIAL_HEARTBEAT_MS) ||
+        (flight_state <= ACTUATOR_FLIGHT_STATE_IDLE && thread_comm_link_closed() == 0U)) return;
+    safety_heartbeat_timeout_count++;
+    /* The control owner consumes the retained Abort and owns safe outputs. */
+    (void)thread_comm_request_local_abort(heard ? SAFETY_ABORT_HEARTBEAT : SAFETY_ABORT_INITIAL_HEARTBEAT,
+        now_ms, last_heartbeat_ms, flight_state, 0U, telemetry_event_clock_snapshot(), 1U);
 }
 
 static void safety_process_adc_sample(const safety_adc_sample_t *sample)

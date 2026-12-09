@@ -205,11 +205,24 @@ typedef struct {
 uint8_t thread_comm_request_local_abort(uint32_t reason, uint64_t at_ms,
     uint64_t heartbeat_ms, uint32_t observed_state, uint32_t detail,
     uint64_t original_utc, uint8_t heartbeat_only);
+/* Igniter, nitrogen and nitrous bits of the recovery output mask
+ * (main_task.c recovery_read_outputs). */
+#define THREAD_COMM_DRIVE_OUTPUTS 7U
+/* Station link loss before Launch (docs/safety-abort-reporting.md). The close
+ * turns those three drives off without an Abort and holds opening and
+ * igniter-on commands until the station is back and the command is newer. */
+#define THREAD_COMM_LINK_CLOSE_MS 1500ULL
+#define THREAD_COMM_LINK_SETTLE_MS 1000ULL
+UINT thread_comm_bind_link_close_apply(void (*apply)(void));
+uint8_t thread_comm_link_loss_close(uint64_t heartbeat_ms);
+uint8_t thread_comm_link_closed(void);
+uint8_t thread_comm_take_link_close_report(void);
+void thread_comm_note_link_heartbeat(uint64_t now_ms, uint64_t stamp);
 uint8_t thread_comm_safety_report_claim(thread_comm_safety_report_t *out);
 void thread_comm_safety_report_finish(uint32_t lease, uint8_t retained);
 void thread_comm_service_safety_publication(void);
 
-/* Link loss excludes Idle; other automatic safety rules remain unchanged. */
+/* Active phases only; safety_task.c uses thread_comm_request_local_abort. */
 uint8_t thread_comm_request_heartbeat_abort(void);
 uint8_t thread_comm_heartbeat_abort_allowed(void);
 /* Exact typed automatic ordinary-valve commands only; no launch/abort/pyro. */
@@ -236,6 +249,8 @@ extern "C" {
 /* Captures cancellation epoch with actual nonwaiting dequeue, no wire change. */
 UINT thread_comm_receive_owned(thread_comm_msg_t*message,uint32_t*epoch);
 uint8_t thread_comm_manual_effect_owned(uint64_t original_source,uint32_t epoch,void(*apply)(void*),void*context);
+/* The same for a command that opens a valve or turns the igniter on. */
+uint8_t thread_comm_manual_open_owned(uint64_t original_source,uint32_t epoch,void(*apply)(void*),void*context);
 uint32_t thread_comm_manual_epoch(void);
 
 uint8_t thread_comm_apply_automatic_owned(thread_comm_msg_t msg,uint32_t epoch,void(*apply)(uint8_t));

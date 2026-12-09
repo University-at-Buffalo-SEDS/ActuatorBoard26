@@ -48,7 +48,7 @@ typedef unsigned long ULONG;
 typedef int SedsResult;typedef int SedsRouter;
 enum {SEDS_OK=0,SEDS_ERR=-1,SEDS_BAD_ARG=-10,SEDS_IO=-14,SEDS_DT_UMBILICAL_STATUS=7,SEDS_DT_HEARTBEAT=9};
 enum {CMD_IGNITER_ON=7,CMD_RETRACT_PLUMBING=8,CMD_NITROGEN_OPEN=9,CMD_NITROUS_OPEN=10};
-typedef struct {int ty;const char*sender;size_t sender_len;uint64_t timestamp;} SedsPacketView;
+typedef struct {int ty;const char*sender;size_t sender_len;uint64_t timestamp;uint16_t time_epoch;} SedsPacketView;
 #define BASE UINT64_C(1794183600000)
 static SedsRouter router_cookie;
 static struct {SedsRouter*r;uint8_t created;} g_router={&router_cookie,1};
@@ -76,6 +76,7 @@ static uint8_t authorized_primary(SedsRouter*r,const SedsPacketView*p){(void)r;r
 static int sim_probe_heartbeat_handler(const SedsPacketView*p,void*u){(void)p;(void)u;return 0;}
 static unsigned thread_comm_get_abort(void){return 0U;}
 static unsigned thread_comm_note_groundstation_heartbeat(uint64_t t){(void)t;return TX_SUCCESS;}
+static void thread_comm_note_link_heartbeat(uint64_t t,uint64_t stamp){(void)t;(void)stamp;}
 static uint64_t telemetry_now_ms(void){return ticks;}
 static uint64_t tx_raw_now_ms_locked(void){return ticks;}
 static volatile uint32_t g_heartbeat_handler_count,g_heartbeat_handler_error_count;
@@ -121,7 +122,7 @@ static void run(int64_t delta){
   telemetry_update_network_health(&router_cookie);
   if(ticks==step_at){gs_offset+=delta;gap_from=step_at;}
   if(ticks%2000U==37U){net_valid=true;net_offset=gs_offset;}
-  if(ticks%1000U==500U){SedsPacketView hb={SEDS_DT_HEARTBEAT,"GS",2,gs_now()};(void)Heartbeat_handler(&hb,NULL);}
+  if(ticks%1000U==500U){SedsPacketView hb={SEDS_DT_HEARTBEAT,"GS",2,gs_now(),0};(void)Heartbeat_handler(&hb,NULL);}
   /* Control owner: the actual reporter and 100 ms pending retry. */
   publish_umbilical_statuses_if_due(&last_status);
   retry_pending_status_reports();

@@ -95,7 +95,7 @@ higher priority. No thread uses time slicing.
 |---|---|---|---|---|
 | Telemetry thread | 5 | `tx_thread_sleep(1)` loop | CAN RX drain, `board_health_poll` + `igniter_sense_poll` inside discovery polling, timesync, OTA, `process_all_queues_timeout(1)`, abort report (at most 1/s), ADC-start warning (at most every 10 s) | `Core/Src/telemetry_thread.c:127-192`, `Core/Src/telemetry.c:927-933` |
 | Main task | 6 | `tx_thread_sleep(1)` loop; 10 ticks while aborted | Drains all queued commands, Launch sequence, fill drive, status publication | `Core/Src/main_task.c:596-689` |
-| Safety task | 6 | 50 ticks (`SAFETY_CHECK_PERIOD_TICKS`) + ADC wait | GS heartbeat timeout (5000 ms), die temperature, ADC1 scan, mismatch check | `Core/Src/safety_task.c:19-25,377-415` |
+| Safety task | 6 | 50 ticks (`SAFETY_CHECK_PERIOD_TICKS`) + ADC wait | GS link loss (1500 ms drives off, 10 s Abort), die temperature, ADC1 scan, mismatch check | `Core/Src/safety_task.c:19-25,377-415` |
 | DMA1_Channel1 IRQ (ADC1) | NVIC 6 | end of each 3-rank scan | Captures the igniter sample, posts the frame and semaphore | `Core/Src/main.c:563`, `Core/Src/safety_task.c:422-440` |
 | TIM1 update IRQ | NVIC 5 | stepper step timer (1 MHz count, ARR = period − 1) | Stepper pulse counting for plumbing retract | `Core/Src/stm32g4xx_hal_msp.c:100`, `Drivers/stepper_stuff/stepper_driver.c:75,224` |
 | FDCAN2 IT0/IT1 IRQ | NVIC 6 | CAN RX/TX | Fills a 64-frame RX ring | `Core/Src/stm32g4xx_hal_msp.c:328-330`, `Core/Src/can_bus.c:180` |
@@ -240,8 +240,9 @@ sequenceDiagram
 
 | Function | Rule | Debounce / latency | Source |
 |---|---|---|---|
-| Heartbeat abort | no GS heartbeat for 5000 ms while Idle < state < Launch | checked about every 51 ms | `safety_task.c:23,301-332` |
-| Initial heartbeat abort | no heartbeat ever, for 5000 ms after entering an active state | same | `safety_task.c:334-347` |
+| Link-loss close | no GS heartbeat for 1500 ms after at least one, before Launch: igniter, nitrogen and nitrous drives off, no Abort; opening commands held until the link has been back for 1 s (`safety-abort-reporting.md`) | checked about every 51 ms | `safety_task.c` `safety_check_heartbeat`, `thread_comm.c` `thread_comm_link_loss_close` |
+| Heartbeat abort | no GS heartbeat for 10 s: above Idle always, at Startup/Idle only after a link-loss close. No `ABORT` is sent to other boards | same | `safety_task.c` `safety_check_heartbeat`, `thread_comm.c` `thread_comm_request_local_abort` |
+| Initial heartbeat abort | no heartbeat ever, for 5000 ms after entering an active state. No `ABORT` is sent to other boards | same | `safety_task.c` `safety_check_heartbeat` |
 | Hall mismatch | 10 consecutive mismatching scans (about 0.5 s). Diagnostic only: the abort is behind the compile-time option `AB_HALL_MISMATCH_ABORT` (CMake, default OFF), which refuses to build while the channels are marked untrusted (`current_sense_trust.h`) | none | `safety_task.c:25,350-375` |
 | Overpressure abort | `ACTUATOR_COMMAND` 16 \| 0x80 from the VB or GS → automatic abort | immediate | `telemetry.c:290-293` |
 | Abort safe state | igniter, N2, N2O, backup valve and H-bridge enables low; stepper asleep. Statuses every 500 ms | main loop runs every 10 ticks while aborted | `main_task.c:167-188,631-652` |

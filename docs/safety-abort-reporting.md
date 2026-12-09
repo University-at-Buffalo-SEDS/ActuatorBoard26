@@ -2,12 +2,36 @@
 
 Heartbeat freshness uses local ThreadX uptime, not network time or UTC.
 The heartbeat is sampled before the current time; a newer receive timestamp
-cannot underflow into an apparent timeout. The existing five-second timeout,
-flight-state gating, and latched safe-output behavior remain unchanged.
+cannot underflow into an apparent timeout.
+
+Before Launch, once the station has been heard:
+
+1. 1.5 s without its heartbeat (three missed beats): the igniter, nitrogen and
+   nitrous drives go off, in every flight state. Nothing is latched. A running
+   plumbing motion keeps its own time limit.
+2. 10 s without it: Abort is latched and every output goes off. At Startup and
+   Idle only if step 1 turned a drive off in this loss, so a station restart does
+   not latch an idle bay. Test Fire fills at Idle.
+
+A link that returns before 10 s leaves no Abort. The drives stay off until a new
+command. Opening and igniter-on commands are refused (`BOARD_REFUSAL_STALE`)
+until heartbeats have arrived for 1 s, and afterwards unless the station stamped
+them after the newest of those heartbeats. That stops commands queued or
+retransmitted from before. A later heartbeat with an older stamp (restarted
+station, clock set back) lowers that limit. Closes, igniter-off, Abort and the
+Aborted state always pass. Launch keeps its own freshness and deadline rules.
+
+Above Idle, 5 s in an active state without ever hearing the station latches Abort.
+
+None of these link-loss causes submits an ABORT to the other boards, at the trip
+or later: the Valve Board would open Dump and Vent at once instead of waiting its
+own 10 s. The station sees the latch in the board status, which the board pushes
+once and repeats in every status reply. Reset all boards clears it. Nothing here
+applies after the launch latch.
 
 The first local safety cause is retained in `g_safety_first_abort`.
-The telemetry thread submits that cause as the existing reliable ABORT data
-type. Failed local submissions retry once per second; successful submissions
+For every other cause the telemetry thread submits it as the existing reliable
+ABORT data type. Failed local submissions retry once per second; successful submissions
 use SEDSNet's reliability handling. This is not proof of remote receipt during
 a disconnected link. GroundStation's ABORT handler latches its abort indicator
 and emits the reason as an error. Received aborts do not originate new broadcasts.

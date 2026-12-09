@@ -129,6 +129,7 @@ static uint8_t igniter_on(void){physical_on++;g_igniter_on=1;return 1;}
 static void igniter_off(void){physical_off++;g_igniter_on=0;}
 static void publish_expected_outputs(void){}
 static int publish_umbilical_status(unsigned command,unsigned state){(void)command;(void)state;return 0;}
+static void publish_all_umbilical_statuses(void){}
 ULONG tx_time_get(void){return ticks;}
 static void board_watchdog_progress(int tag){(void)tag;iterations++;assert(iterations<50);}
 static void board_bootstrap_storage_service(void){}

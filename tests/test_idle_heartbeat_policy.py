@@ -30,7 +30,9 @@ static uint32_t safety_adc_mismatch_count, safety_adc_last_mismatch_mask;
 static uint32_t safety_adc_latched_mismatch_mask;
 typedef struct { uint32_t value; } safety_adc_sample_t;
 static safety_adc_sample_t safety_adc_latest_sample;
-#define SAFETY_HEARTBEAT_TIMEOUT_MS 5000ULL
+#define SAFETY_LINK_ABORT_MS 10000ULL
+#define SAFETY_INITIAL_HEARTBEAT_MS 5000ULL
+#define THREAD_COMM_LINK_CLOSE_MS 1500ULL
 #define SAFETY_ADC_MISMATCH_LIMIT 3U
 static uint64_t telemetry_event_clock_snapshot(void){return 9000;}
 static uint64_t safety_now_ms(void) { return now_ms; }
@@ -41,6 +43,12 @@ static uint32_t thread_comm_get_flight_state(void) {
 }
 static uint8_t retained_launch;
 static uint8_t board_launch_latch_is_set(void) { return retained_launch; }
+/* Drives off here; test_link_loss.py covers drives on. */
+static const uint8_t g_link_hold = 0;
+static uint8_t thread_comm_link_closed(void) { return 0; }
+static uint8_t thread_comm_link_loss_close(uint64_t hb) { (void)hb; return 0; }
+static uint32_t thread_comm_get_abort(void) { return aborted; }
+#define g_thread_comm_groundstation_heartbeat_ms heartbeat
 
 /* This isolated state-table has no accepted Launch object. Actual receipt
  * invalidation is exercised by the linked real thread_comm owner tests. */
@@ -66,7 +74,7 @@ static uint32_t safety_sample_mismatch_mask(const safety_adc_sample_t *sample) {
         code += function(safety, 'safety_check_heartbeat') + '\n'
         code += function(safety, 'safety_process_adc_sample') + r'''
 static void reset(void) {
-    now_ms=10000; heartbeat=1; safety_heartbeat_missing_since_ms=0;
+    now_ms=20000; heartbeat=1; safety_heartbeat_missing_since_ms=0;
     aborted=calls=safety_heartbeat_timeout_count=retained_launch=0;
     state_reads=change_after_snapshot=state_after_snapshot=0;
     safety_adc_mismatch_count=safety_adc_last_mismatch_mask=safety_adc_latched_mismatch_mask=0;
@@ -83,7 +91,7 @@ int main(void) {
         assert(safety_heartbeat_timeout_count==heartbeat_allowed);
         assert(g_safety_first_abort.reason==(heartbeat_allowed ? SAFETY_ABORT_HEARTBEAT : 0));
         reset(); heartbeat=0;
-        safety_check_heartbeat(); assert(!aborted);
+        safety_heartbeat_missing_since_ms=now_ms; safety_check_heartbeat(); assert(!aborted);
         now_ms+=5000; safety_check_heartbeat();
         assert(aborted==heartbeat_allowed);
         assert(g_safety_first_abort.reason==(heartbeat_allowed ? SAFETY_ABORT_INITIAL_HEARTBEAT : 0));
@@ -105,11 +113,10 @@ int main(void) {
     assert(!aborted && !calls && g_safety_first_abort.reason==0);
     /* Snapshot diagnostic is not permission to bypass the atomic launch guard. */
     state=ACTUATOR_FLIGHT_STATE_IDLE; reset();
-    safety_heartbeat_missing_since_ms=123; safety_check_heartbeat();
-    assert(safety_heartbeat_missing_since_ms==0);
+    safety_check_heartbeat(); assert(!aborted);
     state=ACTUATOR_FLIGHT_STATE_FILL; heartbeat=now_ms;
     safety_check_heartbeat(); assert(!aborted);
-    now_ms+=4999; safety_check_heartbeat(); assert(!aborted);
+    now_ms+=9999; safety_check_heartbeat(); assert(!aborted);
     now_ms++; safety_check_heartbeat(); assert(aborted && calls==0); /* Producer only latches; main-task owner applies outputs. */
 }
 '''

@@ -20,6 +20,13 @@ static uint32_t g_thread_comm_head = 0U;
 static uint32_t g_thread_comm_tail = 0U;
 static uint8_t g_thread_comm_initialized = 0U;
 static void (*g_manual_stop_apply)(void);
+static void (*g_link_close_apply)(void);
+/* Link-loss close: hold commands, then the station stamp they must exceed. */
+static _Atomic uint8_t g_link_hold;
+static _Atomic uint8_t g_link_close_report;
+static uint64_t g_link_cutoff;
+static uint64_t g_link_back_ms;
+static uint64_t g_link_last_ms;
 /* Published after validated storage access OUTSIDE this mutex. No flash IO in
  * queue/physical-owner admission. Never lowered by ordinary producers. Like
  * every network timestamp_ms here it is a packed (epoch, ms) stamp
@@ -195,6 +202,74 @@ void thread_comm_service_safety_publication(void)
     if (tx_mutex_put(&g_thread_comm_state_mutex) != TX_SUCCESS)
         g_command_admission_fault = 1U;
 }
+/* Igniter, nitrogen or nitrous drive on, read from the pins' output register.
+ * Called under the state owner. */
+static uint8_t drive_outputs_on_locked(void)
+{
+    uint32_t mask = 0U;
+    if (g_recovery_read_outputs == 0) return 0U;
+    (void)g_recovery_read_outputs(&mask);
+    return (mask & THREAD_COMM_DRIVE_OUTPUTS) != 0U;
+}
+UINT thread_comm_bind_link_close_apply(void (*apply)(void))
+{
+    if (!apply || !g_thread_comm_initialized ||
+        tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return TX_MUTEX_ERROR;
+    g_link_close_apply = apply;
+    return tx_mutex_put(&g_thread_comm_state_mutex);
+}
+/* heartbeat_ms is the heartbeat the caller found too old; a newer one wins. */
+uint8_t thread_comm_link_loss_close(uint64_t heartbeat_ms)
+{
+    if (!g_thread_comm_initialized ||
+        tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return 0U;
+    uint8_t closed = 0U;
+    if (g_link_close_apply && !g_safety_report_closing && !board_launch_latch_is_set() && !g_thread_comm_abort &&
+        g_thread_comm_flight_state < ACTUATOR_FLIGHT_STATE_LAUNCH &&
+        heartbeat_ms == g_thread_comm_groundstation_heartbeat_ms && drive_outputs_on_locked()) {
+        g_link_close_apply();
+        g_link_hold = g_link_close_report = 1U;
+        g_link_back_ms = 0ULL;
+        closed = 1U;
+    }
+    return command_state_release() ? closed : 0U;
+}
+uint8_t thread_comm_link_closed(void) { return g_link_hold; }
+/* The control owner publishes the new output state after a close. */
+uint8_t thread_comm_take_link_close_report(void)
+{
+    return atomic_exchange_explicit(&g_link_close_report, 0U, memory_order_acq_rel);
+}
+/* Opening commands are held until heartbeats have arrived for LINK_SETTLE_MS, so
+ * that an old queued heartbeat cannot set the cutoff; then only commands stamped
+ * after the newest of those heartbeats pass. Both stamps are the station's. A
+ * later heartbeat stamped before the cutoff (restarted station, clock set back)
+ * lowers it, so a clock change cannot lock the operator out. */
+void thread_comm_note_link_heartbeat(uint64_t now_ms, uint64_t stamp)
+{
+    if (!g_thread_comm_initialized ||
+        tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return;
+    if (stamp == UINT64_MAX) stamp = 0ULL;
+    if (g_link_hold) {
+        if (g_link_back_ms == 0ULL || now_ms - g_link_last_ms >= THREAD_COMM_LINK_CLOSE_MS) {
+            g_link_back_ms = now_ms;
+            g_link_cutoff = stamp;
+        } else if (stamp > g_link_cutoff) g_link_cutoff = stamp;
+        g_link_last_ms = now_ms;
+        if (now_ms - g_link_back_ms >= THREAD_COMM_LINK_SETTLE_MS) g_link_hold = 0U;
+    } else if (stamp < g_link_cutoff) g_link_cutoff = stamp;
+    (void)command_state_release();
+}
+/* Opening and igniter-on commands only. Closes always pass: the Valve Board's
+ * overpressure closes carry its own clock. */
+static uint8_t link_hold_refuses_locked(uint64_t stamp)
+{
+    return g_link_hold || (g_link_cutoff != 0ULL && stamp <= g_link_cutoff);
+}
+static uint8_t automatic_opens(uint8_t command)
+{
+    return command == CMD_NITROGEN_OPEN || command == CMD_NITROUS_OPEN;
+}
 uint8_t thread_comm_request_local_abort(uint32_t reason, uint64_t at_ms,
     uint64_t heartbeat_ms, uint32_t observed_state, uint32_t detail,
     uint64_t original_utc, uint8_t heartbeat_only)
@@ -202,12 +277,18 @@ uint8_t thread_comm_request_local_abort(uint32_t reason, uint64_t at_ms,
     if (!reason || !g_thread_comm_initialized ||
         tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return 0U;
     uint8_t claimed = 0U;
+    /* Link loss: at Startup/Idle only after a link-loss close, and never when a
+     * newer heartbeat arrived. No ABORT is sent for it: the Valve Board would
+     * open Dump and Vent at once instead of waiting its own 10 s. */
     if (!g_safety_report_closing && !board_launch_latch_is_set() && !g_thread_comm_abort &&
-        g_thread_comm_flight_state > (heartbeat_only ? ACTUATOR_FLIGHT_STATE_IDLE : ACTUATOR_FLIGHT_STATE_STARTUP) &&
+        (heartbeat_only ? (heartbeat_ms == g_thread_comm_groundstation_heartbeat_ms &&
+                           (g_link_hold || g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_IDLE))
+                        : g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_STARTUP) &&
         g_thread_comm_flight_state < ACTUATOR_FLIGHT_STATE_LAUNCH) {
         thread_comm_latch_abort_locked(0U);
         safety_record_first_abort(reason, at_ms, heartbeat_ms, observed_state, detail, 0U, original_utc);
-        g_safety_report = (thread_comm_safety_report_t){.original_utc=original_utc, .reason=reason, .epoch=g_thread_comm_recovery_epoch};
+        if (!heartbeat_only)
+            g_safety_report = (thread_comm_safety_report_t){.original_utc=original_utc, .reason=reason, .epoch=g_thread_comm_recovery_epoch};
         claimed = 1U;
     }
     if (tx_mutex_put(&g_thread_comm_state_mutex) != TX_SUCCESS) {
@@ -396,6 +477,7 @@ static uint8_t refusal_reason_locked(uint64_t timestamp_ms,uint32_t epoch)
         return persistent_store_bootstrap_pending() ? BOARD_REFUSAL_NOT_COMMISSIONED : BOARD_REFUSAL_STORE_NOT_READY;
     if (g_fill_configuration_pending) return BOARD_REFUSAL_BUSY;
     if (timestamp_ms != 0U && !network_timestamp_allowed_locked(timestamp_ms)) return BOARD_REFUSAL_BELOW_FLOOR;
+    if (epoch != 0U && link_hold_refuses_locked(timestamp_ms)) return BOARD_REFUSAL_STALE;
     return BOARD_REFUSAL_NONE;
 }
 uint8_t thread_comm_refusal_reason(uint64_t timestamp_ms,uint32_t epoch)
@@ -492,8 +574,9 @@ uint8_t thread_comm_request_automatic_abort(uint8_t overpressure)
     return claimed;
 }
 
-/* Heartbeat loss alone is inert in Idle. Recheck current state and the
- * retained launch latch atomically with the existing Abort owner. */
+/* Active phases only; safety_task.c uses thread_comm_request_local_abort.
+ * Recheck current state and the retained launch latch atomically with the
+ * existing Abort owner. */
 uint8_t thread_comm_request_heartbeat_abort(void)
 {
     uint8_t claimed = 0U;
@@ -927,7 +1010,7 @@ uint8_t thread_comm_apply_automatic(thread_comm_msg_t msg, void (*apply)(uint8_t
         tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return 0U;
     uint8_t applied = 0U;
     if (!g_command_admission_fault && g_fill_configuration_pending == 0U && persistent_store_controls_ready() && board_launch_latch_is_set() == 0U && g_thread_comm_abort == 0U &&
-        (msg.timestamp_ms == 0U || network_timestamp_allowed_locked(msg.timestamp_ms))) {
+        !(automatic_opens(command) && link_hold_refuses_locked(msg.timestamp_ms)) && (msg.timestamp_ms == 0U || network_timestamp_allowed_locked(msg.timestamp_ms))) {
         apply(command);
         applied = 1U;
     }
@@ -1329,12 +1412,20 @@ uint32_t thread_comm_manual_epoch(void)
  uint32_t epoch=g_thread_comm_recovery_epoch;
  (void)tx_mutex_put(&g_thread_comm_state_mutex);return epoch;
 }
-uint8_t thread_comm_manual_effect_owned(uint64_t source,uint32_t epoch,void(*apply)(void*),void*context)
+static uint8_t manual_effect_owned(uint64_t source,uint32_t epoch,uint8_t opens,void(*apply)(void*),void*context)
 {
  if(!apply||!epoch||epoch==UINT32_MAX||!g_thread_comm_initialized||tx_mutex_get(&g_thread_comm_state_mutex,TX_WAIT_FOREVER)!=TX_SUCCESS)return 0U;
- uint8_t allowed=!g_command_admission_fault&&epoch==g_thread_comm_recovery_epoch&&!g_thread_comm_abort&&(source==0U||network_timestamp_allowed_locked(source));
+ uint8_t allowed=!g_command_admission_fault&&epoch==g_thread_comm_recovery_epoch&&!g_thread_comm_abort&&!(opens&&link_hold_refuses_locked(source))&&(source==0U||network_timestamp_allowed_locked(source));
  if(allowed)apply(context);
  return command_state_release()?allowed:0U;
+}
+uint8_t thread_comm_manual_effect_owned(uint64_t source,uint32_t epoch,void(*apply)(void*),void*context)
+{
+ return manual_effect_owned(source,epoch,0U,apply,context);
+}
+uint8_t thread_comm_manual_open_owned(uint64_t source,uint32_t epoch,void(*apply)(void*),void*context)
+{
+ return manual_effect_owned(source,epoch,1U,apply,context);
 }
 
 uint8_t thread_comm_apply_automatic_owned(thread_comm_msg_t msg,uint32_t epoch,void (*apply)(uint8_t))
@@ -1347,7 +1438,7 @@ uint8_t thread_comm_apply_automatic_owned(thread_comm_msg_t msg,uint32_t epoch,v
         tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return 0U;
     uint8_t applied = 0U;
     if (!g_command_admission_fault && epoch==g_thread_comm_recovery_epoch && g_fill_configuration_pending == 0U && persistent_store_controls_ready() && board_launch_latch_is_set() == 0U && g_thread_comm_abort == 0U &&
-        (msg.timestamp_ms == 0U || network_timestamp_allowed_locked(msg.timestamp_ms))) {
+        !(automatic_opens(command) && link_hold_refuses_locked(msg.timestamp_ms)) && (msg.timestamp_ms == 0U || network_timestamp_allowed_locked(msg.timestamp_ms))) {
         apply(command);
         applied = 1U;
     }

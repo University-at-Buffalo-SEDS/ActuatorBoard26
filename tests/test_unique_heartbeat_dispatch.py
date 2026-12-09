@@ -18,7 +18,8 @@ typedef int SedsResult;
 #define SEDS_DT_ACTUATOR_COMMAND 218702105U
 #define SEDS_DT_AB_FILL_DRIVE_SETTINGS 257107486U
 #define TX_SUCCESS 0
-typedef struct {uint32_t ty;const char*sender;size_t sender_len;const void*payload;size_t payload_len;uint64_t timestamp;} SedsPacketView;
+typedef struct {uint32_t ty;const char*sender;size_t sender_len;const void*payload;size_t payload_len;uint64_t timestamp;uint16_t time_epoch;} SedsPacketView;
+#define board_stamp_of(p) ((p)->timestamp)
 static struct{void*r;}g_router={(void*)1};
 static unsigned settings_calls;
 static SedsResult fill_settings_handle(void*r,const SedsPacketView*p){assert(r==(void*)1&&p->ty==SEDS_DT_AB_FILL_DRIVE_SETTINGS);settings_calls++;return 19;}
@@ -28,6 +29,7 @@ static SedsResult sim_probe_heartbeat_handler(const SedsPacketView*p,void*u){(vo
 static uint32_t thread_comm_get_abort(void){return aborted;}
 static uint64_t telemetry_now_ms(void){return now;}
 static int thread_comm_note_groundstation_heartbeat(uint64_t t){last=t;return TX_SUCCESS;}
+static void thread_comm_note_link_heartbeat(uint64_t t,uint64_t stamp){(void)t;(void)stamp;}
 static SedsResult Valve_Command_handler(const SedsPacketView*p,void*u){(void)u;commands++;return p?17:SEDS_BAD_ARG;}
 '''+function('SedsResult Heartbeat_handler')+'\n'+function('static SedsResult control_packet_handler')+r'''
 int main(void){SedsPacketView p={.ty=SEDS_DT_HEARTBEAT,.sender="GS",.sender_len=2,.payload=NULL,.payload_len=0};

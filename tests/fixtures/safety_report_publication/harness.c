@@ -217,7 +217,7 @@ static void end_phase(void);
 static pthread_mutex_t publication=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed=PTHREAD_COND_INITIALIZER;
 static unsigned enqueue_calls,retained;static uint64_t expected_origin=9000;
-static const char*expected_reason="SEDS_AUTO_ABORT_V1:heartbeat timeout";
+static const char*expected_reason="SEDS_AUTO_ABORT_V1:local";
 static bool publisher_entered,publisher_release;
 static int log_telemetry_string_asynchronous_at(SedsDataType type,const char*text,uint64_t origin){
  assert(sdk_unlocked());assert(type==SEDS_DT_ABORT&&origin==expected_origin&&!strcmp(text,expected_reason));
@@ -295,7 +295,7 @@ int main(int argc,char**argv){
  assert(persistent_store_controls_ready()&&response[1]==0);
 
  assert(thread_comm_set_flight_state(6)==0);
- assert(thread_comm_request_local_abort(SAFETY_ABORT_HEARTBEAT,123,12,6,0,9000,1));
+ assert(thread_comm_request_local_abort(SAFETY_ABORT_CURRENT_MISMATCH,123,12,6,0,9000,0));
  safety_abort_diagnostic_t first=g_safety_first_abort;ticks=1;
  pthread_t t=begin_publisher();assert(enqueue_calls==1&&retained==0);
  thread_comm_safety_report_t competing;assert(!thread_comm_safety_report_claim(&competing));

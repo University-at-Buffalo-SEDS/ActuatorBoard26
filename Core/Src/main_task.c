@@ -168,6 +168,16 @@ static void manual_stop_apply_locked(void)
     g_igniter_on=g_nitrogen_open=g_nitrous_open=0U;
 }
 
+/* Station link lost: gas and igniter off, no Abort. Plumbing motion keeps its
+ * own time limit. Called under the shared state owner. */
+static void link_close_apply_locked(void)
+{
+    igniter_off();
+    solenoidOff(&n2_solenoid);
+    solenoidOff(&n20_solenoid);
+    g_nitrogen_open=g_nitrous_open=0U;
+}
+
 void main_task_force_outputs_safe_off(void)
 {
     g_launch_sequence_active = 0U;
@@ -447,7 +457,9 @@ static void handle_command(thread_comm_msg_t cmd,uint32_t command_epoch)
     g_sim_last_valve_command_ms = ((uint64_t)tx_time_get() * 1000ULL) /
                                   TX_TIMER_TICKS_PER_SECOND;
     if(cmd.cmd==CMD_IGNITER_ON||cmd.cmd==CMD_IGNITER_OFF||cmd.cmd==CMD_NITROGEN_OPEN||cmd.cmd==CMD_NITROGEN_CLOSE||cmd.cmd==CMD_NITROUS_OPEN||cmd.cmd==CMD_NITROUS_CLOSE){
-      if(thread_comm_manual_effect_owned(cmd.timestamp_ms,command_epoch,apply_manual_valve_locked,&cmd.cmd)){
+      const uint8_t opens=cmd.cmd==CMD_IGNITER_ON||cmd.cmd==CMD_NITROGEN_OPEN||cmd.cmd==CMD_NITROUS_OPEN;
+      if(opens?thread_comm_manual_open_owned(cmd.timestamp_ms,command_epoch,apply_manual_valve_locked,&cmd.cmd)
+              :thread_comm_manual_effect_owned(cmd.timestamp_ms,command_epoch,apply_manual_valve_locked,&cmd.cmd)){
         if(cmd.cmd==CMD_IGNITER_ON||cmd.cmd==CMD_IGNITER_OFF)(void)publish_umbilical_status(CMD_IGNITER_ON,g_igniter_on);
         else if(cmd.cmd==CMD_NITROGEN_OPEN||cmd.cmd==CMD_NITROGEN_CLOSE)(void)publish_umbilical_status(CMD_NITROGEN_OPEN,g_nitrogen_open);
         else (void)publish_umbilical_status(CMD_NITROUS_OPEN,g_nitrous_open);
@@ -598,6 +610,7 @@ void main_task_entry(ULONG initial_input)
 {
     (void)initial_input;
     (void)thread_comm_bind_manual_stop_apply(manual_stop_apply_locked);
+    (void)thread_comm_bind_link_close_apply(link_close_apply_locked);
     solenoidInit(&n2_solenoid);
     solenoidInit(&n20_solenoid);
     igniterInit(&igniter);
@@ -627,6 +640,10 @@ void main_task_entry(ULONG initial_input)
         fill_settings_service();
         if(g_fill_mode_status_pending){g_fill_mode_status_pending=false;(void)publish_umbilical_status(CMD_RETRACT_PLUMBING,0U);}
         if (!persistent_store_controls_ready()&&!thread_comm_launch_continuity()) main_task_force_outputs_safe_off();
+        if (thread_comm_take_link_close_report()) {
+            publish_expected_outputs();
+            publish_all_umbilical_statuses();
+        }
         sample_main_task_stack();
         g_main_task_loop_count++;
         if (thread_comm_get_abort() != 0U)

@@ -507,6 +507,7 @@ SedsResult Heartbeat_handler(const SedsPacketView *pkt, void *user)
   {
     g_heartbeat_handler_error_count++;
   }
+  thread_comm_note_link_heartbeat(telemetry_now_ms(), board_stamp_of(pkt));
 
   return SEDS_OK;
 }

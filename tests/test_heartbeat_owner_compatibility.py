@@ -15,11 +15,12 @@ class HeartbeatOwnerTests(unittest.TestCase):
   #include <string.h>
   #include "safety_diagnostics.h"
 
-  static uint64_t now_ms=5100,safety_heartbeat_missing_since_ms;
+  static uint64_t now_ms=10100,safety_heartbeat_missing_since_ms;
   static uint32_t safety_heartbeat_timeout_count;
   static unsigned clock_reads;static unsigned interleave;
   static uint64_t safety_now_ms(void){return now_ms;}
-  #define SAFETY_HEARTBEAT_TIMEOUT_MS 5000ULL
+  #define SAFETY_LINK_ABORT_MS 10000ULL
+  #define SAFETY_INITIAL_HEARTBEAT_MS 5000ULL
   #define Continuity_GPIO_Port ((void*)0)
   #define Continuity_Pin 1U
   static uint32_t HAL_GPIO_ReadPin(void*p,unsigned pin){(void)p;(void)pin;return 1;}
