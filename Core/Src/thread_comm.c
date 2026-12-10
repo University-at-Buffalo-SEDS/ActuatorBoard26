@@ -27,6 +27,7 @@ static uint8_t g_link_hold;
 static _Atomic uint8_t g_link_closed;
 static _Atomic uint8_t g_link_close_report;
 static uint64_t g_link_cutoff;
+static uint8_t g_link_older; /* The last heartbeat was stamped before the cutoff. */
 static uint64_t g_link_back_ms;
 static uint64_t g_link_last_ms;
 /* Published after validated storage access OUTSIDE this mutex. No flash IO in
@@ -247,11 +248,12 @@ uint8_t thread_comm_take_link_close_report(void)
 {
     return atomic_exchange_explicit(&g_link_close_report, 0U, memory_order_acq_rel);
 }
-/* From boot and after a loss, opening commands are held until heartbeats have arrived for LINK_SETTLE_MS, so
- * that an old queued heartbeat cannot set the cutoff; then only commands stamped
- * after the newest of those heartbeats pass. Both stamps are the station's. A
- * later heartbeat stamped before the cutoff (restarted station, clock set back)
- * lowers it, so a clock change cannot lock the operator out. */
+/* From boot and after a loss, opening commands are held until heartbeats have
+ * arrived for LINK_SETTLE_MS, so that an old queued heartbeat cannot set the
+ * cutoff; then only commands stamped after the newest of those heartbeats pass.
+ * Both stamps are the station's. Two heartbeats in a row stamped before the
+ * cutoff (restarted station, clock set back) lower it, so a clock change cannot
+ * lock the operator out; a single late one does not. */
 void thread_comm_note_link_heartbeat(uint64_t now_ms, uint64_t stamp)
 {
     if (!g_thread_comm_initialized ||
@@ -263,8 +265,13 @@ void thread_comm_note_link_heartbeat(uint64_t now_ms, uint64_t stamp)
             g_link_cutoff = stamp;
         } else if (stamp > g_link_cutoff) g_link_cutoff = stamp;
         g_link_last_ms = now_ms;
+        g_link_older = 0U;
         if (now_ms - g_link_back_ms >= THREAD_COMM_LINK_SETTLE_MS) g_link_hold = g_link_closed = 0U;
-    } else if (stamp < g_link_cutoff) g_link_cutoff = stamp;
+    } else {
+        const uint8_t older = stamp < g_link_cutoff;
+        if (older && g_link_older) g_link_cutoff = stamp;
+        g_link_older = older;
+    }
     (void)command_state_release();
 }
 /* Opening and igniter-on commands only. Closes always pass: the Valve Board's

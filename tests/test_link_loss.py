@@ -251,7 +251,16 @@ int main(int argc, char **argv) {
     beat(5000, S ? S + 5000 : 0); beat(5500, S ? S + 5500 : 0); beat(6000, S ? S + 6000 : 0);
     assert(!g_link_hold);
     if (CASE("later_back")) {
-        refused(opens[port], 1500); beat(6500, 1000); accepted(opens[port], 1500);
+        beat(6500, 1000); refused(opens[port], 1500); beat(7000, 1500); accepted(opens[port], 1501);
+    } else if (CASE("late_heartbeat")) { /* Single late ones from the loss, between new ones. */
+        for (uint64_t t = 6500; t < 9000; t += 500) {
+            beat(t, T + 2000); refused(opens[port], T + 3000); beat(t + 10, T + t);
+        }
+        accepted(opens[port], T + 9000);
+        /* One before a second loss and one after it are not two in a row. */
+        beat(9500, T + 2000); check_at(11000); assert(!gas() && g_link_hold);
+        beat(12000, T + 12000); beat(12500, T + 12500); beat(13000, T + 13000);
+        beat(13100, T + 2000); refused(opens[port], T + 11500);
     } else {
         assert(CASE("clock_back") || CASE("clock_forward") || CASE("no_clock"));
         accepted(opens[port], S ? S + 6001 : 1);
@@ -328,6 +337,9 @@ class LinkLossTests(unittest.TestCase):
 
     def test_an_open_sent_in_a_loss_with_the_drives_off_is_refused(self):
         self.each('late_open')
+
+    def test_one_late_heartbeat_does_not_admit_an_old_open(self):
+        self.each('late_heartbeat')
 
     def test_closes_and_aborts_are_never_held(self):
         self.each('closes_pass', 'abort_passes', 'auto_abort_passes', 'aborted_state_passes')
