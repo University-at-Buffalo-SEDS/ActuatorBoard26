@@ -11,6 +11,7 @@ class UniqueHeartbeatDispatchTests(unittest.TestCase):
 #include <stdint.h>
 #include <stddef.h>
 #include "ground_heartbeat_owner.h"
+#include "board_stamp.h"
 typedef int SedsResult;
 #define SEDS_OK 0
 #define SEDS_BAD_ARG -2
@@ -19,17 +20,16 @@ typedef int SedsResult;
 #define SEDS_DT_AB_FILL_DRIVE_SETTINGS 257107486U
 #define TX_SUCCESS 0
 typedef struct {uint32_t ty;const char*sender;size_t sender_len;const void*payload;size_t payload_len;uint64_t timestamp;uint16_t time_epoch;} SedsPacketView;
-#define board_stamp_of(p) ((p)->timestamp)
 static struct{void*r;}g_router={(void*)1};
 static unsigned settings_calls;
 static SedsResult fill_settings_handle(void*r,const SedsPacketView*p){assert(r==(void*)1&&p->ty==SEDS_DT_AB_FILL_DRIVE_SETTINGS);settings_calls++;return 19;}
-static uint64_t now,last;
+static uint64_t now,last,link_at,link_stamp;
 static uint32_t aborted,commands,g_heartbeat_handler_count,g_heartbeat_handler_error_count;
 static SedsResult sim_probe_heartbeat_handler(const SedsPacketView*p,void*u){(void)p;(void)u;return SEDS_OK;}
 static uint32_t thread_comm_get_abort(void){return aborted;}
 static uint64_t telemetry_now_ms(void){return now;}
 static int thread_comm_note_groundstation_heartbeat(uint64_t t){last=t;return TX_SUCCESS;}
-static void thread_comm_note_link_heartbeat(uint64_t t,uint64_t stamp){(void)t;(void)stamp;}
+static void thread_comm_note_link_heartbeat(uint64_t t,uint64_t stamp){link_at=t;link_stamp=stamp;}
 static SedsResult Valve_Command_handler(const SedsPacketView*p,void*u){(void)u;commands++;return p?17:SEDS_BAD_ARG;}
 '''+function('SedsResult Heartbeat_handler')+'\n'+function('static SedsResult control_packet_handler')+r'''
 int main(void){SedsPacketView p={.ty=SEDS_DT_HEARTBEAT,.sender="GS",.sender_len=2,.payload=NULL,.payload_len=0};
@@ -38,6 +38,12 @@ assert(g_heartbeat_handler_count==20&&!g_heartbeat_handler_error_count);
 const char*other[]={"GB","RRLS","GSX","@addr:3561204632"};const size_t sizes[]={2,4,3,16};now=11000;
 for(unsigned i=0;i<4;i++){p.sender=other[i];p.sender_len=sizes[i];assert(control_packet_handler(&p,NULL)==SEDS_OK);assert(last==10000&&!commands);}
 p.sender="@addr:3561204631";p.sender_len=16;assert(control_packet_handler(&p,NULL)==SEDS_OK);assert(last==11000&&!commands);
+/* The link hold gets this packet's packed (epoch, ms) stamp, as commands carry it. */
+p.time_epoch=3;p.timestamp=UINT64_C(1765238400123);assert(control_packet_handler(&p,NULL)==SEDS_OK);
+assert(link_at==11000&&link_stamp==((UINT64_C(3)<<48)|UINT64_C(1765238400123)));
+p.time_epoch=4;p.timestamp=5;assert(control_packet_handler(&p,NULL)==SEDS_OK&&link_stamp==((UINT64_C(4)<<48)|5U));
+p.sender="GB";p.sender_len=2;p.time_epoch=9;assert(control_packet_handler(&p,NULL)==SEDS_OK&&link_stamp==((UINT64_C(4)<<48)|5U));
+p.sender="@addr:3561204631";p.sender_len=16;
 aborted=1;now=12000;assert(control_packet_handler(&p,NULL)==SEDS_OK);assert(last==11000&&!commands);aborted=0;
 p.ty=7;assert(control_packet_handler(&p,NULL)==SEDS_OK&&!commands);
 p.ty=SEDS_DT_ACTUATOR_COMMAND;assert(control_packet_handler(&p,NULL)==17&&commands==1);assert(control_packet_handler(NULL,NULL)==SEDS_BAD_ARG&&commands==2);
