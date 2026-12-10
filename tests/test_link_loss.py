@@ -120,8 +120,22 @@ int main(int argc, char **argv) {
     else if (port >= 3) ports[port].ODR = 1;
     const unsigned before = gas();
 
-    if (CASE("launch_latched") || CASE("quiet")) {
+    /* A latch without a Launch: reset after a Launch, or a Launch refused by a
+     * full queue. The close still works; the Abort stays with the latch. */
+    if (CASE("launch_latched") || CASE("launch_refused")) {
         if (CASE("launch_latched")) board_launch_latch_set();
+        else {
+            for (unsigned n = 0; n < THREAD_COMM_QUEUE_DEPTH; n++) queue(closes[(port + 1) % 3], T + 100);
+            thread_comm_msg_t msg = {.cmd = CMD_IGNITER_SEQUENCE, .timestamp_ms = T + 100};
+            assert(thread_comm_admit_network_launch_original_at(msg, "GS", 2U, T + 100, tick(), tick) != TX_SUCCESS);
+            drain();
+        }
+        assert(board_launch_latch_is_set() && gas() == before);
+        check_at(1599); assert(gas() == before); check_at(1600); assert(!gas());
+        for (uint64_t t = 1650; t < 600000; t += 50) check_at(t);
+        assert(!thread_comm_get_abort() && !board_abort_latch_is_set()); return 0;
+    }
+    if (CASE("quiet")) {
         for (uint64_t t = 1600; t < 600000; t += 50) check_at(t);
         report_for_a_minute();
         assert(gas() == before && !thread_comm_get_abort() && !board_abort_latch_is_set());
@@ -147,6 +161,12 @@ int main(int argc, char **argv) {
         ports[0].ODR = 0; assert(thread_comm_launch_effect_owned(&o, fire, 0) && ports[0].ODR);
         for (uint64_t t = at + 1; t < 200000; t += 50) check_at(t);
         assert(ports[0].ODR && g_igniter_on && !thread_comm_get_abort() && !board_abort_latch_is_set());
+        /* An older flight state arriving late does not take the igniter either. */
+        g_thread_comm_flight_state = state;
+        for (uint64_t t = 200000; t < 220000; t += 50) check_at(t);
+        assert(ports[0].ODR && g_igniter_on && !thread_comm_get_abort());
+        /* The finished sequence no longer protects a drive. */
+        thread_comm_launch_complete_owned(&o); check_at(220000); assert(!gas() && !thread_comm_get_abort());
         return 0;
     }
     check_at(1599);
@@ -294,8 +314,8 @@ class LinkLossTests(unittest.TestCase):
         # Quick disconnect and stepper holding outputs do not count.
         self.each('quiet', states=(0, 1), ports=(-1, 3, 4))
 
-    def test_no_close_after_the_launch_latch(self):
-        self.each('launch_latched')
+    def test_a_latch_without_an_accepted_launch_keeps_the_close(self):
+        self.each('launch_latched', 'launch_refused')
 
     def test_no_open_before_the_station_was_heard(self):
         self.each('never_heard')

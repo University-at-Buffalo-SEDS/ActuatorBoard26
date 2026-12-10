@@ -220,13 +220,16 @@ UINT thread_comm_bind_link_close_apply(void (*apply)(void))
     g_link_close_apply = apply;
     return tx_mutex_put(&g_thread_comm_state_mutex);
 }
-/* heartbeat_ms is the heartbeat the caller found too old; a newer one wins. */
+/* heartbeat_ms is the heartbeat the caller found too old; a newer one wins. An
+ * accepted Launch keeps its igniter until its sequence is complete. The launch
+ * latch alone is no Launch: it also stays after a refused one and after a reset. */
 uint8_t thread_comm_link_loss_close(uint64_t heartbeat_ms)
 {
     if (!g_thread_comm_initialized ||
         tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return 0U;
     uint8_t closed = 0U;
-    if (g_link_close_apply && !g_safety_report_closing && !board_launch_latch_is_set() && !g_thread_comm_abort &&
+    if (g_link_close_apply && !g_thread_comm_abort &&
+        (g_accepted_launch.phase == LAUNCH_NONE || g_accepted_launch.phase == LAUNCH_COMPLETED) &&
         g_thread_comm_flight_state < ACTUATOR_FLIGHT_STATE_LAUNCH &&
         heartbeat_ms == g_thread_comm_groundstation_heartbeat_ms) {
         g_link_hold = 1U;

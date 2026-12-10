@@ -30,8 +30,12 @@ Above Idle, 5 s in an active state without ever hearing the station latches Abor
 None of these link-loss causes submits an ABORT to the other boards, at the trip
 or later: the Valve Board would open Dump and Vent at once instead of waiting its
 own 10 s. The station sees the latch in the board status, which the board pushes
-once and repeats in every status reply. Reset all boards clears it. Nothing here
-applies after the launch latch.
+once and repeats in every status reply. Reset all boards clears it.
+
+No link-loss Abort is latched once the launch latch is set. Step 1 stops only for
+an accepted Launch, until its igniter sequence is complete, and from the Launch
+state on. A latch left by a refused Launch or by a reset after a Launch does not
+stop it.
 
 The first local safety cause is retained in `g_safety_first_abort`.
 For every other cause the telemetry thread submits it as the existing reliable
