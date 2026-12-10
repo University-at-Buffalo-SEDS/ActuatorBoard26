@@ -29,6 +29,10 @@ typedef struct {
 static __attribute__((unused)) struct { unsigned ECCR; } host_flash_registers;
 #define FLASH (&host_flash_registers)
 #define FLASH_ECCR_ECCD 0x80000000u
+#define FLASH_ECCR_ECCC 0x40000000u
+#define __get_PRIMASK() 0u
+#define __set_PRIMASK(m) ((void)(m))
+#define __disable_irq() ((void)0)
 
 HAL_StatusTypeDef HAL_FLASH_Unlock(void);
 HAL_StatusTypeDef HAL_FLASH_Lock(void);
