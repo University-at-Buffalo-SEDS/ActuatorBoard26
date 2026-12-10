@@ -16,6 +16,11 @@ int igniterOn(igniter_t *hw)
     return 0;
 }
 
+void igniterOnLaunch(igniter_t *hw)
+{
+    HAL_GPIO_WritePin(hw->en_port, hw->en_pin, GPIO_PIN_SET);
+}
+
 void igniterOff(igniter_t *hw)
 {
     HAL_GPIO_WritePin(hw->en_port, hw->en_pin, GPIO_PIN_RESET);

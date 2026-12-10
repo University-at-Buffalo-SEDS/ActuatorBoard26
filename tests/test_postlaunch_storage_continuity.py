@@ -125,7 +125,8 @@ static void stepperSleep(int*p){(void)p;}
 static void stepperStopAsleepImmediate(int*p){(void)p;}
 static void all_fill_outputs_off(void){}
 static void fill_stop_locked(bool blocked,void*p){(void)blocked;(void)p;}
-static uint8_t igniter_on(void){physical_on++;g_igniter_on=1;return 1;}
+static int igniter;
+static void igniterOnLaunch(int*hw){(void)hw;physical_on++;}
 static void igniter_off(void){physical_off++;g_igniter_on=0;}
 static void publish_expected_outputs(void){}
 static int publish_umbilical_status(unsigned command,unsigned state){(void)command;(void)state;return 0;}

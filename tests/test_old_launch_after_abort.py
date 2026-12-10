@@ -27,6 +27,7 @@ typedef struct {
 
 STUBS = r"""
 #include "board_stamp.h"
+#define igniterOnLaunch igniterOn
 static struct { void *r; } g_router = {(void *)1};
 static SedsRouter *recovery_router = (void *)1;
 static uint64_t station_ms; /* The station's clock now. */

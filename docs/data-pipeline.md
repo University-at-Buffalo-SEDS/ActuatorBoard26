@@ -14,8 +14,9 @@ channels. They are electrical observations only:
   comparison never aborts.
 - The igniter channel is published as `AB_IGNITER_SENSE`.
 
-The AB has no igniter continuity measurement. The only igniter check is the
-driver fault pin, read once before the igniter is enabled.
+The AB has no igniter continuity measurement. The igniter's fault pin is an
+output of its current sensor (U10), which is not trusted. A launch does not read
+it. The igniter button does: while the pin is low, "on" does nothing.
 
 ## 1. Overview
 
@@ -344,7 +345,7 @@ No firmware was changed. Items are ordered by operational impact.
    unavailable" (`telemetry_thread.c:81`). The AB ADC measures Hall current
    sense, not continuity.
 5. **No igniter continuity data.** The fault pin is read only inside
-   `igniterOn` (`igniter_driver.c:8-16`) and is never published.
+   `igniterOn` (igniter button, not the launch) and is never published.
    `AB_IGNITER_SENSE` reports raw counts with amperes flagged unsupported.
    The GS docs say amperes are recorded as unavailable
    (`GroundStation26/docs/igniter-sense.md`), but the GS code stores an

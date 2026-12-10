@@ -14,5 +14,6 @@ typedef struct {
 
 void igniterInit(igniter_t *hw);
 int  igniterOn(igniter_t *hw);
+void igniterOnLaunch(igniter_t *hw); /* Does not read the fault pin. */
 void igniterOff(igniter_t *hw);
 bool igniterFault(igniter_t *hw);

@@ -353,12 +353,12 @@ static void service_launch_sequence_locked(void*context)
         if ((g_launch_sequence_igniter_started == 0U) &&
             ((ULONG)(now - g_launch_sequence_igniter_start_ticks) < (ULONG)(1UL << 31)))
         {
-            if (igniter_on() != 0U)
-            {
-                g_launch_sequence_igniter_started = 1U;
-                g_launch_sequence_igniter_stop_ticks =
-                    now + ms_to_ticks(LAUNCH_SEQUENCE_IGNITER_ON_DURATION_MS);
-            }
+            /* Regardless of the fault pin: it is the igniter current sensor's output. */
+            igniterOnLaunch(&igniter);
+            g_igniter_on = 1U;
+            g_launch_sequence_igniter_started = 1U;
+            g_launch_sequence_igniter_stop_ticks =
+                now + ms_to_ticks(LAUNCH_SEQUENCE_IGNITER_ON_DURATION_MS);
         }
 
         if ((g_launch_sequence_igniter_started != 0U) &&
