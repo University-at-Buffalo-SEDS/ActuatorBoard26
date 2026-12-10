@@ -209,8 +209,9 @@ uint8_t thread_comm_request_local_abort(uint32_t reason, uint64_t at_ms,
  * (main_task.c recovery_read_outputs). */
 #define THREAD_COMM_DRIVE_OUTPUTS 7U
 /* Station link loss before Launch (docs/safety-abort-reporting.md). The close
- * turns those three drives off without an Abort and holds opening and
- * igniter-on commands until the station is back and the command is newer. */
+ * turns those three drives off without an Abort. With or without a drive on, it
+ * holds opening and igniter-on commands until the station is back and the command
+ * is newer. link_closed: this loss turned a drive off. */
 #define THREAD_COMM_LINK_CLOSE_MS 1500ULL
 #define THREAD_COMM_LINK_SETTLE_MS 1000ULL
 UINT thread_comm_bind_link_close_apply(void (*apply)(void));

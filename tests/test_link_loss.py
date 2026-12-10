@@ -139,6 +139,15 @@ int main(int argc, char **argv) {
     }
     check_at(1599);
     assert(gas() == before && !thread_comm_link_closed() && !thread_comm_take_link_close_report());
+    if (CASE("late_open")) { /* Nothing was on at the loss. */
+        ports[0].ODR = ports[1].ODR = ports[2].ODR = 0;
+        for (uint64_t t = 1600; t < 9000; t += 50) check_at(t);
+        assert(!thread_comm_link_closed() && !thread_comm_take_link_close_report());
+        queue(opens[port], T + 4500); drain(); assert(!gas()); /* Arrives before the heartbeat. */
+        beat(9000, T + 9000); refused(opens[port], T + 4500);
+        beat(9500, T + 9500); beat(10000, T + 10000); refused(opens[port], T + 4500);
+        accepted(opens[port], T + 10001); assert(!thread_comm_get_abort()); return 0;
+    }
     if (CASE("back_in_time")) {
         beat(1599, T + 1599); check_at(1600); check_at(3098); assert(gas() == before);
         check_at(3099); assert(!gas()); return 0;
@@ -165,7 +174,7 @@ int main(int argc, char **argv) {
         refused(opens[port], T + 3000);
         beat(5000, T + 5000); check_at(5001); assert(!gas());
         for (int i = 0; i < 3; i++) refused(opens[i], T + 5001); /* First second. */
-        beat(5500, T + 5500); beat(6000, T + 6000); assert(!thread_comm_link_closed());
+        beat(5500, T + 5500); beat(6000, T + 6000); assert(!g_link_hold);
         for (int i = 0; i < 3; i++) { refused(opens[i], T + 3000); refused(opens[i], T + 6000); }
         for (uint64_t t = 6050; t < 30000; t += 50) {
             if (t % 500 == 0) beat(t, T + t);
@@ -185,7 +194,7 @@ int main(int argc, char **argv) {
                 if (!i) continue;
                 ports[i].ODR = 1; queue_automatic(closes[i], 1); drain(); assert(!gas());
             }
-            beat(5000, T + 5000); beat(6000, T + 6000); assert(!thread_comm_link_closed());
+            beat(5000, T + 5000); beat(6000, T + 6000); assert(!g_link_hold);
         }
         return 0;
     }
@@ -202,13 +211,13 @@ int main(int argc, char **argv) {
     }
     if (CASE("flapping")) { /* Single heartbeats never end the hold. */
         for (uint64_t t = 3000; t < 60000; t += 3000) { beat(t, T + t); check_at(t + 1600); refused(opens[port], T + t + 1); }
-        assert(thread_comm_link_closed() && !thread_comm_get_abort()); return 0;
+        assert(g_link_hold && !thread_comm_get_abort()); return 0;
     }
     /* Station clock after the loss: restarted far behind, set forward, then
      * set back once the hold is over. Opens pass as soon as the hold ends. */
     const uint64_t S = CASE("clock_back") ? 500 : CASE("clock_forward") ? T * 1000 : CASE("no_clock") ? 0 : T;
     beat(5000, S ? S + 5000 : 0); beat(5500, S ? S + 5500 : 0); beat(6000, S ? S + 6000 : 0);
-    assert(!thread_comm_link_closed());
+    assert(!g_link_hold);
     if (CASE("later_back")) {
         refused(opens[port], 1500); beat(6500, 1000); accepted(opens[port], 1500);
     } else {
@@ -282,6 +291,9 @@ class LinkLossTests(unittest.TestCase):
 
     def test_reconnect_keeps_the_drives_off_until_a_new_command(self):
         self.each('reconnect', 'old_heartbeat', 'flapping')
+
+    def test_an_open_sent_in_a_loss_with_the_drives_off_is_refused(self):
+        self.each('late_open')
 
     def test_closes_and_aborts_are_never_held(self):
         self.each('closes_pass', 'abort_passes', 'auto_abort_passes', 'aborted_state_passes')

@@ -21,8 +21,10 @@ static uint32_t g_thread_comm_tail = 0U;
 static uint8_t g_thread_comm_initialized = 0U;
 static void (*g_manual_stop_apply)(void);
 static void (*g_link_close_apply)(void);
-/* Link-loss close: hold commands, then the station stamp they must exceed. */
-static _Atomic uint8_t g_link_hold;
+/* Link loss: hold opening commands, then the station stamp they must exceed.
+ * g_link_closed: this loss turned a drive off. */
+static uint8_t g_link_hold;
+static _Atomic uint8_t g_link_closed;
 static _Atomic uint8_t g_link_close_report;
 static uint64_t g_link_cutoff;
 static uint64_t g_link_back_ms;
@@ -226,15 +228,17 @@ uint8_t thread_comm_link_loss_close(uint64_t heartbeat_ms)
     uint8_t closed = 0U;
     if (g_link_close_apply && !g_safety_report_closing && !board_launch_latch_is_set() && !g_thread_comm_abort &&
         g_thread_comm_flight_state < ACTUATOR_FLIGHT_STATE_LAUNCH &&
-        heartbeat_ms == g_thread_comm_groundstation_heartbeat_ms && drive_outputs_on_locked()) {
-        g_link_close_apply();
-        g_link_hold = g_link_close_report = 1U;
+        heartbeat_ms == g_thread_comm_groundstation_heartbeat_ms) {
+        g_link_hold = 1U;
         g_link_back_ms = 0ULL;
-        closed = 1U;
+        if (drive_outputs_on_locked()) {
+            g_link_close_apply();
+            g_link_closed = g_link_close_report = closed = 1U;
+        }
     }
     return command_state_release() ? closed : 0U;
 }
-uint8_t thread_comm_link_closed(void) { return g_link_hold; }
+uint8_t thread_comm_link_closed(void) { return g_link_closed; }
 /* The control owner publishes the new output state after a close. */
 uint8_t thread_comm_take_link_close_report(void)
 {
@@ -256,7 +260,7 @@ void thread_comm_note_link_heartbeat(uint64_t now_ms, uint64_t stamp)
             g_link_cutoff = stamp;
         } else if (stamp > g_link_cutoff) g_link_cutoff = stamp;
         g_link_last_ms = now_ms;
-        if (now_ms - g_link_back_ms >= THREAD_COMM_LINK_SETTLE_MS) g_link_hold = 0U;
+        if (now_ms - g_link_back_ms >= THREAD_COMM_LINK_SETTLE_MS) g_link_hold = g_link_closed = 0U;
     } else if (stamp < g_link_cutoff) g_link_cutoff = stamp;
     (void)command_state_release();
 }
@@ -282,7 +286,7 @@ uint8_t thread_comm_request_local_abort(uint32_t reason, uint64_t at_ms,
      * open Dump and Vent at once instead of waiting its own 10 s. */
     if (!g_safety_report_closing && !board_launch_latch_is_set() && !g_thread_comm_abort &&
         (heartbeat_only ? (heartbeat_ms == g_thread_comm_groundstation_heartbeat_ms &&
-                           (g_link_hold || g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_IDLE))
+                           (g_link_closed || g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_IDLE))
                         : g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_STARTUP) &&
         g_thread_comm_flight_state < ACTUATOR_FLIGHT_STATE_LAUNCH) {
         thread_comm_latch_abort_locked(0U);

@@ -44,7 +44,7 @@ static uint32_t thread_comm_get_flight_state(void) {
 static uint8_t retained_launch;
 static uint8_t board_launch_latch_is_set(void) { return retained_launch; }
 /* Drives off here; test_link_loss.py covers drives on. */
-static const uint8_t g_link_hold = 0;
+static const uint8_t g_link_closed = 0;
 static uint8_t thread_comm_link_closed(void) { return 0; }
 static uint8_t thread_comm_link_loss_close(uint64_t hb) { (void)hb; return 0; }
 static uint32_t thread_comm_get_abort(void) { return aborted; }
