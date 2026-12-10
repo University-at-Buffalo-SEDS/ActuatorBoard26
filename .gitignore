@@ -82,7 +82,8 @@ __pycache__/
 # Other caches
 .cache/
 .pytest_cache/
-**/target/
+# Rust output only: a plain "target/" also matches USBX/Target on macOS and Windows.
+/target/
 
 # Deployment / flashing artifacts
 *.hex
