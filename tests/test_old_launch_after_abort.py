@@ -69,9 +69,13 @@ static void abort_from(const char *text, size_t n, uint64_t stamp) {
                               .payload_len = n, .timestamp = stamp, .time_epoch = epoch};
     assert(Abort_handler(&p, 0) == SEDS_OK); control(); assert(thread_comm_get_abort() && !ports[0].ODR);
 }
+/* FLIGHT_STATE Launch starts nothing, but would switch the automatic aborts off. */
+static void late_state(uint64_t stamp) {
+    assert(thread_comm_apply_network_flight_state(ACTUATOR_FLIGHT_STATE_LAUNCH, board_stamp_pack(epoch, stamp)) != TX_SUCCESS);
+}
 static void nothing_starts(uint64_t stamp) {
     for (const uint64_t end = now_ms + 16000; now_ms < end; now_ms += 10) {
-        if (now_ms % 500 == 0) igniter_command(T + now_ms, stamp);
+        if (now_ms % 500 == 0) { late_state(stamp); igniter_command(T + now_ms, stamp); late_state(stamp); }
         control(); assert(!ports[0].ODR);
     }
 }
@@ -98,7 +102,7 @@ int main(int argc, char **argv) {
     const uint64_t pressed = T + 1000;
     if (IS("plain")) { new_launch_works(); return 0; }
     if (!strncmp(argv[1], "running", 7) || IS("burning")) igniter_command(pressed, pressed);
-    for (const uint64_t at = IS("burning") ? 7000 : 2000; now_ms < at; now_ms += 10) control();
+    for (const uint64_t at = IS("burning") ? 7000 : strncmp(argv[1], "near", 4) ? 2000 : 1005; now_ms < at; now_ms += 10) control();
     assert(ports[0].ODR == IS("burning"));
     static const char manual[] = "SEDS_MANUAL_ABORT_V1:K";
     if (IS("equal_stamp")) abort_from(manual, sizeof manual - 1, pressed);
@@ -165,10 +169,10 @@ class OldLaunchAfterAbortTests(unittest.TestCase):
                     subprocess.run([str(self.exe), scenario, str(state)], check=True)
 
     def test_while_aborted(self):
-        self.each('late', 'running', 'burning', 'equal_stamp', 'no_time', 'restart')
+        self.each('late', 'near', 'running', 'burning', 'equal_stamp', 'no_time', 'restart')
 
     def test_after_a_recovery_only_a_new_launch_starts(self):
-        self.each('recovered', 'running_recovered', 'restart_recovered', 'epoch_recovered')
+        self.each('recovered', 'near_recovered', 'running_recovered', 'restart_recovered', 'epoch_recovered')
 
     def test_a_launch_without_an_abort(self):
         self.each('plain')
