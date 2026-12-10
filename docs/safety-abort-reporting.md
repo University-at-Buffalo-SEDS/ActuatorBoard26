@@ -22,6 +22,9 @@ retransmitted from before. A later heartbeat with an older stamp (restarted
 station, clock set back) lowers that limit. Closes, igniter-off, Abort and the
 Aborted state always pass. Launch keeps its own freshness and deadline rules.
 
+The same hold applies from boot until heartbeats have arrived for 1 s, so nothing
+can be opened before the station is heard.
+
 Above Idle, 5 s in an active state without ever hearing the station latches Abort.
 
 None of these link-loss causes submits an ABORT to the other boards, at the trip

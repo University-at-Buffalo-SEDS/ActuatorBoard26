@@ -103,12 +103,24 @@ int main(int argc, char **argv) {
     board_recovery_bind_owner(recovery_read_outputs, prepare, finish);
     assert(thread_comm_bind_link_close_apply(link_close_apply_locked) == 0);
     assert(thread_comm_set_flight_state(state) == 0);
-    if (!CASE("never_heard")) beat(100, T + 100);
-    if (port >= 0 && port < 3) accepted(opens[port], T + 100); /* No cutoff before a first loss. */
+    if (CASE("never_heard")) { /* Held from boot; a first link settles like a returning one. */
+        refused(opens[port], T + 1);
+        ports[port].ODR = 1; queue(closes[port], 1); drain(); assert(!gas());
+        for (uint64_t t = 50; t < 600000 && state <= 1; t += 50) check_at(t);
+        assert(!thread_comm_get_abort() && !thread_comm_take_link_close_report());
+        const uint64_t at = now_ms + 50;
+        beat(at, T + at); refused(opens[port], T + at + 1);
+        beat(at + 500, T + at + 500); beat(at + 1000, T + at + 1000);
+        refused(opens[port], T + at); accepted(opens[port], T + at + 1001);
+        return 0;
+    }
+    beat(1, T - 1000); beat(501, T - 500); beat(1001, T); now_ms = 100; /* Settled link. */
+    assert(!g_link_hold); beat(100, T + 100);
+    if (port >= 0 && port < 3) accepted(opens[port], T + 100);
     else if (port >= 3) ports[port].ODR = 1;
     const unsigned before = gas();
 
-    if (CASE("never_heard") || CASE("launch_latched") || CASE("quiet")) {
+    if (CASE("launch_latched") || CASE("quiet")) {
         if (CASE("launch_latched")) board_launch_latch_set();
         for (uint64_t t = 1600; t < 600000; t += 50) check_at(t);
         report_for_a_minute();
@@ -282,9 +294,11 @@ class LinkLossTests(unittest.TestCase):
         # Quick disconnect and stepper holding outputs do not count.
         self.each('quiet', states=(0, 1), ports=(-1, 3, 4))
 
-    def test_no_close_after_the_launch_latch_or_before_a_first_heartbeat(self):
+    def test_no_close_after_the_launch_latch(self):
         self.each('launch_latched')
-        self.each('never_heard', states=(0, 1))
+
+    def test_no_open_before_the_station_was_heard(self):
+        self.each('never_heard')
 
     def test_accepting_launch_cancels_both_steps_and_the_igniter_stays_on(self):
         self.each('launch', 'launch_after_close')

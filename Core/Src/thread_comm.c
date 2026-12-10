@@ -21,7 +21,7 @@ static uint32_t g_thread_comm_tail = 0U;
 static uint8_t g_thread_comm_initialized = 0U;
 static void (*g_manual_stop_apply)(void);
 static void (*g_link_close_apply)(void);
-/* Link loss: hold opening commands, then the station stamp they must exceed.
+/* Link loss, and from boot: hold opening commands, then the station stamp they must exceed.
  * g_link_closed: this loss turned a drive off. */
 static uint8_t g_link_hold;
 static _Atomic uint8_t g_link_closed;
@@ -244,7 +244,7 @@ uint8_t thread_comm_take_link_close_report(void)
 {
     return atomic_exchange_explicit(&g_link_close_report, 0U, memory_order_acq_rel);
 }
-/* Opening commands are held until heartbeats have arrived for LINK_SETTLE_MS, so
+/* From boot and after a loss, opening commands are held until heartbeats have arrived for LINK_SETTLE_MS, so
  * that an old queued heartbeat cannot set the cutoff; then only commands stamped
  * after the newest of those heartbeats pass. Both stamps are the station's. A
  * later heartbeat stamped before the cutoff (restarted station, clock set back)
@@ -396,6 +396,7 @@ UINT thread_comm_init(TX_BYTE_POOL *byte_pool)
     g_safety_report = (thread_comm_safety_report_t){0};
     g_safety_report_inflight_lease = g_safety_report_inflight_cause = g_safety_report_last_lease = 0U;
     g_safety_report_closing = 0U;
+    g_link_hold = 1U; /* Until the station has been heard. */
     /* Queue initialization never reconstructs a physical operation from backup. */
     launch_revoke_locked();
     g_accepted_launch.initial_verified=0U;

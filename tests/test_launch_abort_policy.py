@@ -122,13 +122,13 @@ CONTROL_STUBS
 '''+apply_source+r'''
 static void reset_power(void){
  memset(&tamp,0,sizeof tamp);latched=launch_latched=backup_ready=0;board_abort_latch_init();
- g_thread_comm_initialized=0;TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==TX_SUCCESS);
+ g_thread_comm_initialized=0;TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==TX_SUCCESS);g_link_hold=0U; /* Station heard. */
  before_state_lock=0;no_wait_sends=claimed_effects=0;
 }
 static void reboot_cpu(void){
  /* Backup registers persist while ordinary software/ThreadX state restarts. */
  latched=launch_latched=backup_ready=0;board_abort_latch_init();
- g_thread_comm_initialized=0;TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==TX_SUCCESS);
+ g_thread_comm_initialized=0;TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==TX_SUCCESS);g_link_hold=0U;
 }
 static void try_automatic_effect(void){if(thread_comm_request_automatic_abort(AUTO_ARG))claimed_effects++;}
 static void launch_before_claim(void){assert(thread_comm_set_flight_state(STATE_LAUNCH)==TX_SUCCESS);}

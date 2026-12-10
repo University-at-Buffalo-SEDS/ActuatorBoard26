@@ -240,7 +240,7 @@ sequenceDiagram
 
 | Function | Rule | Debounce / latency | Source |
 |---|---|---|---|
-| Link-loss close | no GS heartbeat for 1500 ms after at least one, before Launch: igniter, nitrogen and nitrous drives off, no Abort; opening commands held, also with the drives already off, until the link has been back for 1 s (`safety-abort-reporting.md`) | checked about every 51 ms | `safety_task.c` `safety_check_heartbeat`, `thread_comm.c` `thread_comm_link_loss_close` |
+| Link-loss close | no GS heartbeat for 1500 ms after at least one, before Launch: igniter, nitrogen and nitrous drives off, no Abort; opening commands held, also with the drives already off, until the link has been back for 1 s, and from boot until it has been up for 1 s (`safety-abort-reporting.md`) | checked about every 51 ms | `safety_task.c` `safety_check_heartbeat`, `thread_comm.c` `thread_comm_link_loss_close` |
 | Heartbeat abort | no GS heartbeat for 10 s: above Idle always, at Startup/Idle only after a link-loss close. No `ABORT` is sent to other boards | same | `safety_task.c` `safety_check_heartbeat`, `thread_comm.c` `thread_comm_request_local_abort` |
 | Initial heartbeat abort | no heartbeat ever, for 5000 ms after entering an active state. No `ABORT` is sent to other boards | same | `safety_task.c` `safety_check_heartbeat` |
 | Hall mismatch | 10 consecutive mismatching scans (about 0.5 s). Diagnostic only: the abort is behind the compile-time option `AB_HALL_MISMATCH_ABORT` (CMake, default OFF), which refuses to build while the channels are marked untrusted (`current_sense_trust.h`) | none | `safety_task.c:25,350-375` |
