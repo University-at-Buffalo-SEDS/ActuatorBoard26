@@ -24,6 +24,7 @@ enum { CMD_NITROGEN_OPEN=9, CMD_NITROUS_OPEN=10,
 static int n2_solenoid, n20_solenoid, reject_open, aborted;
 static uint8_t g_nitrogen_open, g_nitrous_open,g_igniter_on;
 static int count, reported_command, reported_state, noted_command, noted_reason;
+enum { BOARD_REFUSAL_NONE = 0, BOARD_REFUSAL_STALE = 1 };
 static void board_refusal_note(uint8_t command, uint8_t reason) { noted_command=command; noted_reason=reason; }
 static uint8_t thread_comm_refusal_reason(uint64_t t, uint32_t epoch) { assert(t==501&&epoch==7); return aborted ? 8U : 0U; }
 static int solenoidOn(int *p) { (void)p; return reject_open ? -1 : 0; }
