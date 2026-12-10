@@ -1453,9 +1453,13 @@ uint8_t thread_comm_apply_automatic_owned(thread_comm_msg_t msg,uint32_t epoch,v
         tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return 0U;
     uint8_t applied = 0U;
     if (!g_command_admission_fault && epoch==g_thread_comm_recovery_epoch && g_fill_configuration_pending == 0U && persistent_store_controls_ready() && board_launch_latch_is_set() == 0U && g_thread_comm_abort == 0U &&
-        !(automatic_opens(command) && link_hold_refuses_locked(msg.timestamp_ms)) && (msg.timestamp_ms == 0U || network_timestamp_allowed_locked(msg.timestamp_ms))) {
-        apply(command);
-        applied = 1U;
+        (msg.timestamp_ms == 0U || network_timestamp_allowed_locked(msg.timestamp_ms))) {
+        if (automatic_opens(command) && link_hold_refuses_locked(msg.timestamp_ms)) {
+            board_refusal_note(command, BOARD_REFUSAL_STALE);
+        } else {
+            apply(command);
+            applied = 1U;
+        }
     }
     return command_state_release()?applied:0U;
 }

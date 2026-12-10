@@ -188,7 +188,8 @@ sequenceDiagram
   (`telemetry.c:288-297`). The VB sends 12 | 0x80, 13 | 0x80 and 16 | 0x80 on
   an overpressure relief trip, and 14 at Launch acceptance.
 - Refusals: a stale command, an abort, an unready store or an out-of-date
-  timestamp is refused with a reason code. The latest refusal is published in
+  timestamp is refused with a reason code. Of the automatic commands only an open
+  refused by the link-loss hold is reported. The latest refusal is published in
   `BOARD_HEALTH` words 16–18 within 200 ms (`main_task.c:412-428`,
   `board_health.c:31-55`).
 - Igniter Launch sequence: the igniter turns on at a deadline fixed when the

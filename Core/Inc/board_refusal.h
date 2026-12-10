@@ -9,7 +9,8 @@
  * reported that refusal (0 while none). The sequence counts refusals (1..65535, wraps to 1);
  * 0 means none since boot. command is the ACTUATOR_COMMAND byte, or
  * BOARD_REFUSAL_DRIVE_SET | requested mode for a fill-drive change.
- * Automatic (GS sequence) commands are not recorded.
+ * Automatic (GS sequence) commands are not recorded, except an open refused by
+ * the link-loss hold (STALE, without the automatic bit).
  *
  * Header-only on purpose: every module shares one weak state word, so a host
  * harness compiling a single module needs no extra source. */

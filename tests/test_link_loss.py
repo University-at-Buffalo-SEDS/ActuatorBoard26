@@ -87,7 +87,10 @@ static void refused(uint8_t command, uint64_t stamp) {
     const uint32_t before = board_refusal_current();
     queue(command, stamp); drain(); assert(!gas());
     assert(board_refusal_current() != before && (board_refusal_current() & 0xFFFFU) == ((uint32_t)command << 8 | BOARD_REFUSAL_STALE));
-    if (command != CMD_IGNITER_ON) { queue_automatic(command, stamp); drain(); assert(!gas()); }
+    if (command == CMD_IGNITER_ON) return;
+    const uint32_t manual = board_refusal_current();
+    queue_automatic(command, stamp); drain(); assert(!gas());
+    assert(board_refusal_current() != manual && (board_refusal_current() & 0xFFFFU) == ((uint32_t)command << 8 | BOARD_REFUSAL_STALE));
 }
 static void accepted(uint8_t command, uint64_t stamp) { queue(command, stamp); drain(); assert(gas()); }
 int main(int argc, char **argv) {
@@ -224,7 +227,8 @@ int main(int argc, char **argv) {
             for (int i = 0; i < 3; i++) {
                 ports[i].ODR = 1; queue(closes[i], 1); drain(); assert(!gas());
                 if (!i) continue;
-                ports[i].ODR = 1; queue_automatic(closes[i], 1); drain(); assert(!gas());
+                const uint32_t refusal = board_refusal_current();
+                ports[i].ODR = 1; queue_automatic(closes[i], 1); drain(); assert(!gas() && board_refusal_current() == refusal);
             }
             beat(5000, T + 5000); beat(6000, T + 6000); assert(!g_link_hold);
         }
