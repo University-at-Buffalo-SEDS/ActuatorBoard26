@@ -22,6 +22,8 @@
 #include "stm32g4xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "board_watchdog.h"
+#include <stdbool.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -82,6 +84,7 @@ volatile uint32_t g_hardfault_exc_return = 0U;
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN PFP */
+bool storage_ecc_fault(void); /* Bootloader/storage_internal_flash.c */
 void hardfault_capture(uint32_t *stacked_regs, uint32_t exc_return);
 
 /* USER CODE END PFP */
@@ -151,7 +154,9 @@ extern TIM_HandleTypeDef htim6;
 void NMI_Handler(void)
 {
   /* USER CODE BEGIN NonMaskableInt_IRQn 0 */
-
+  if (storage_ecc_fault()) return;
+  /* Anything else: the watchdog resets the board; without one, reset here. */
+  if (g_watchdog_started == 0U) NVIC_SystemReset();
   /* USER CODE END NonMaskableInt_IRQn 0 */
   /* USER CODE BEGIN NonMaskableInt_IRQn 1 */
    while (1)

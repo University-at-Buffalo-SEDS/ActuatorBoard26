@@ -22,6 +22,13 @@ typedef struct {
 #define FLASH_FLAG_SR_ERRORS 0u
 #define __HAL_FLASH_CLEAR_FLAG(flags) ((void)(flags))
 #define __HAL_FLASH_INSTRUCTION_CACHE_RESET() ((void)0)
+#define __HAL_FLASH_DATA_CACHE_DISABLE() ((void)0)
+#define __HAL_FLASH_DATA_CACHE_ENABLE() ((void)0)
+#define __DSB() ((void)0)
+#define __ISB() ((void)0)
+static __attribute__((unused)) struct { unsigned ECCR; } host_flash_registers;
+#define FLASH (&host_flash_registers)
+#define FLASH_ECCR_ECCD 0x80000000u
 
 HAL_StatusTypeDef HAL_FLASH_Unlock(void);
 HAL_StatusTypeDef HAL_FLASH_Lock(void);
