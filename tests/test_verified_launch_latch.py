@@ -93,7 +93,7 @@ int main(int argc,char**argv){
   save(argv[2]);return 0;
  }
  if(!strcmp(scenario,"stop_before_request")){before_lock=manual_stop;assert(launch_request()!=TX_SUCCESS&&thread_comm_get_abort());return 0;}
- if(!strcmp(scenario,"managed_bad")){drop_launch=1;assert(thread_comm_apply_managed_flight_state(7)!=TX_SUCCESS);assert(thread_comm_get_flight_state()==6&&!thread_comm_get_abort()&&board_launch_latch_is_set());
+ if(!strcmp(scenario,"managed_bad")){drop_launch=1;assert(launch_request()!=TX_SUCCESS);assert(!thread_comm_get_abort()&&board_launch_latch_is_set());
   /* The safety service retries without latching Abort, then verifies once writes work. */
   thread_comm_service_safety_publication();assert(!thread_comm_get_abort()&&!board_launch_latch_was_verified());
   assert(thread_comm_request_automatic_abort(0U)==0&&!test_tamp.BKP30R&&!test_tamp.BKP31R);
@@ -111,7 +111,12 @@ int main(int argc,char**argv){
   assert(thread_comm_apply_managed_flight_state(13)==TX_SUCCESS&&thread_comm_get_flight_state()==13);
   assert(thread_comm_apply_managed_flight_state(16)!=TX_SUCCESS&&thread_comm_get_flight_state()==13);
   assert(!thread_comm_get_abort());return 0;}
- if(!strcmp(scenario,"setter_bad")){drop_launch=1;assert(thread_comm_set_flight_state(7)!=TX_SUCCESS);assert(thread_comm_get_flight_state()==6&&!thread_comm_get_abort()&&board_launch_latch_is_set());assert(!test_tamp.BKP30R&&!test_tamp.BKP31R);return 0;}
+ if(!strcmp(scenario,"state_only")){ /* Launch, InFlight or Landed as flight state is no launch: no mark, every abort stays. */
+  static const uint8_t states[]={7,16,13};
+  for(unsigned i=0;i<3;i++){assert((i?thread_comm_apply_managed_flight_state(states[i]):thread_comm_set_flight_state(states[i]))==TX_SUCCESS&&thread_comm_get_flight_state()==states[i]);
+   assert(!board_launch_latch_is_set()&&!test_tamp.BKP28R&&!test_tamp.BKP29R&&thread_comm_abort_allowed()&&thread_comm_heartbeat_abort_allowed());}
+  assert(thread_comm_apply_managed_flight_state(6)==TX_SUCCESS&&thread_comm_apply_managed_flight_state(7)==TX_SUCCESS);
+  assert(thread_comm_request_automatic_abort(0U)==1&&thread_comm_get_abort());return 0;}
 #ifdef VB
  if(!strcmp(scenario,"owner_bad")){
   assert(launch_request()==TX_SUCCESS);test_tamp.BKP28R=test_tamp.BKP29R=0;drop_launch=1;service_launch_sequence_request();
@@ -151,8 +156,8 @@ class VerifiedLaunchTests(unittest.TestCase):
  def case(self,name):
   result=subprocess.run([str(self.exe),name,str(self.image)],capture_output=True,text=True);self.assertEqual(result.returncode,0,result.stdout+result.stderr)
  def test_dropped_launch_writes_reject_admission_and_leave_no_launch_owner(self):self.case('request_bad');self.case('reboot_bad')
- def test_managed_launch_state_never_accepts_failed_durable_latch(self):self.case('managed_bad')
- def test_direct_state_setter_propagates_failed_durable_latch(self):self.case('setter_bad')
+ def test_failed_durable_latch_is_retried_without_an_abort(self):self.case('managed_bad')
+ def test_the_flight_state_alone_sets_no_mark(self):self.case('state_only')
  def test_in_flight_orders_between_launch_and_landed(self):self.case('in_flight_order')
  def test_healthy_launch_and_watchdog_retention_preserve_manual_stop(self):self.case('healthy');self.case('reboot_good')
  def test_vb_owner_revalidates_before_peer_actuator_send(self):

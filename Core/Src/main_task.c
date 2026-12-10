@@ -4,6 +4,7 @@
 #include "tx_api.h"
 #include "thread_comm.h"
 #include "board_refusal.h"
+#include "launch_link.h"
 #include "board_recovery.h"
 #include "board_bootstrap_storage.h"
 #include "main.h"
@@ -166,6 +167,13 @@ static void manual_stop_apply_locked(void)
     stepperStopAsleepImmediate(&stepper);
     fill_stop_locked(true,0);
     g_igniter_on=g_nitrogen_open=g_nitrous_open=0U;
+}
+
+/* The launch was cancelled. Called under the shared state owner. */
+static void launch_stop_locked(void)
+{
+    g_launch_sequence_active=0U;g_launch_sequence_igniter_started=0U;
+    igniter_off();
 }
 
 /* Station link lost: gas and igniter off, no Abort. Plumbing motion keeps its
@@ -353,6 +361,8 @@ static void service_launch_sequence_locked(void*context)
         if ((g_launch_sequence_igniter_started == 0U) &&
             ((ULONG)(now - g_launch_sequence_igniter_start_ticks) < (ULONG)(1UL << 31)))
         {
+            /* Not after a cancel; from here on the launch counts as fired. */
+            if (!launch_link_igniter_on_locked(g_launch_owner.source_utc)) { g_launch_sequence_active = 0U; return; }
             /* Regardless of the fault pin: it is the igniter current sensor's output. */
             igniterOnLaunch(&igniter);
             g_igniter_on = 1U;
@@ -410,7 +420,8 @@ static void apply_manual_valve_locked(void*context){
  uint8_t command=*(const uint8_t*)context;
  if(command==CMD_IGNITER_ON||command==CMD_IGNITER_OFF){
   g_launch_sequence_active=0U;g_launch_sequence_igniter_started=0U;g_launch_sequence_holdoff_active=0U;
-  if(command==CMD_IGNITER_ON)(void)igniter_on();else igniter_off();
+  if(command==CMD_IGNITER_ON){if(igniter_on())launch_link_by_hand_locked(true);}
+  else{igniter_off();launch_link_by_hand_locked(false);}
  }else apply_automatic_valve(command);
 }
 static void invalidate_motion_provenance_locked(bool blocked,void*context);
@@ -615,6 +626,8 @@ void main_task_entry(ULONG initial_input)
     (void)initial_input;
     (void)thread_comm_bind_manual_stop_apply(manual_stop_apply_locked);
     (void)thread_comm_bind_link_close_apply(link_close_apply_locked);
+    launch_link_init();
+    (void)thread_comm_bind_launch_stop(launch_stop_locked);
     solenoidInit(&n2_solenoid);
     solenoidInit(&n20_solenoid);
     igniterInit(&igniter);

@@ -34,10 +34,38 @@ or later: the Valve Board would open Dump and Vent at once instead of waiting it
 own 10 s. The station sees the latch in the board status, which the board pushes
 once and repeats in every status reply. Reset all boards clears it.
 
-No link-loss Abort is latched once the launch latch is set. Step 1 stops only for
-an accepted Launch, until its igniter sequence is complete, and from the Launch
-state on. A latch left by a refused Launch or by a reset after a Launch does not
-stop it.
+No automatic Abort is latched once the launch latch is set. Only a Launch confirmed
+with the Valve Board sets it (below). The flight state Launch alone switches nothing
+off, and a Launch that did not go through leaves no latch. Step 1 stops only for a
+confirmed Launch, until its igniter sequence is complete. A latch left by a reset
+after a Launch does not stop it.
+
+## Launch confirmation between the two boards
+
+The Valve Board and the Actuator Board agree on a Launch before anything fires
+(`LAUNCH_EXCHANGE`, 24 bytes, `launch_exchange.h`; the same file on both boards).
+Messages repeat every 100 ms with fresh times.
+
+| Message | From | Content |
+|---|---|---|
+| COMMAND | Valve Board | this Launch, igniter in x ms |
+| ACCEPTED | Actuator Board | accepted and igniter in y ms, or refused with a reason |
+| CONFIRM | Valve Board | repeated until Pilot is due |
+| CONFIRMED | Actuator Board | its state: armed, or why not |
+| CANCEL, CANCELLED | either | repeated until the other board answers |
+
+- The igniter comes on only after a CONFIRM that arrived before it was due. It counts
+  from the Valve Board's "igniter in x ms", so the boards need no equal clocks.
+- Taking the CONFIRM sets the launch latch. A cancel before the igniter time removes
+  it again, and every automatic Abort works.
+- Refused: a Launch older than 5 s, pressed before this board's start, not newer than
+  one that is over, or in Abort.
+- Any stop on this board (Abort, igniter off by hand) ends the Launch and is sent to
+  the Valve Board, which then keeps Pilot closed. Silence after "armed" stops nothing.
+- "The igniter was never on" is said only for a Launch that can no longer fire, only if
+  this board has run since the press, and not if the igniter was switched on by hand
+  from 20 s before the press on. The igniter current sense is not used.
+- `ACTUATOR_COMMAND` 14 alone starts nothing: it is refused as interlock.
 
 The first local safety cause is retained in `g_safety_first_abort`.
 For every other cause the telemetry thread submits it as the existing reliable

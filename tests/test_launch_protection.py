@@ -1,0 +1,176 @@
+"""A Launch that did not go through leaves every automatic protection on, also while
+the station stays in flight state Launch. A Launch confirmed by the Valve Board
+switches them off, also after a reset.
+
+Runs the production state owner, link supervision and launch_link.c; the Valve Board
+is the same exchange module in its other role. Outputs and time are host stubs."""
+import ast
+import pathlib
+import re
+import subprocess
+import tempfile
+import unittest
+
+from test_launch_abort_policy import function
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+HARNESS = r"""
+#include <string.h>
+#include <stdlib.h>
+#include "safety_diagnostics.h"
+#include "board_commands.h"
+#include "launch_exchange.h"
+static uint64_t now_ms, safety_heartbeat_missing_since_ms;
+static uint32_t safety_heartbeat_timeout_count;
+static uint64_t safety_now_ms(void) { return now_ms; }
+static uint64_t telemetry_event_clock_snapshot(void) { return 9000; }
+ULONG tx_time_get(void) { return (ULONG)now_ms; }
+@CHECK@
+static uint32_t out; /* 1 igniter, 2 nitrogen, 4 nitrous */
+static uint8_t read_out(uint32_t *mask) { *mask = out; return BOARD_RECOVERY_OUTPUTS_VALID | (out ? 0U : BOARD_RECOVERY_SAFE_OUTPUTS); }
+static thread_comm_launch_owner_t owner;
+static uint32_t fire_at; static int running, fired;
+static void stop(void) { out &= ~1U; running = 0; }
+static void begin(void *c) { (void)c; running = 1; }
+@LINK@
+static void step(void *c) { (void)c;
+    if (running == 1 && now_ms >= fire_at) { if (!launch_link_igniter_on_locked(owner.source_utc)) { running = 0; return; } out |= 1U; running = 2; fired = 1; }
+    if (running == 2 && now_ms >= fire_at + 10000U) { out &= ~1U; running = 0; } }
+static void control(void) { /* main_task.c: claim, begin, service, complete */
+    thread_comm_msg_t m; uint32_t e = 0;
+    while (thread_comm_receive_owned(&m, &e) == TX_SUCCESS)
+        if (m.cmd == CMD_IGNITER_SEQUENCE && thread_comm_launch_claim(m.timestamp_ms, e, &owner)) (void)thread_comm_launch_begin_owned_deadline(&owner, begin, 0, &fire_at);
+    (void)thread_comm_launch_effect_owned(&owner, step, 0);
+    if (!running) thread_comm_launch_complete_owned(&owner);
+}
+static lx_vb_t vb = {.boot = 5};
+static int silent, deaf; /* silent: nothing from the Valve Board arrives; deaf: nothing reaches it */
+static uint64_t next_beat;
+static void to_vb(const lx_message_t *m);
+static void to_ab(const lx_message_t *m) {
+    lx_message_t answer;
+    if (!m->kind || silent) return;
+    assert(launch_link_receive(m, (int64_t)now_ms - (int64_t)m->stamp, 7, (uint32_t)now_ms, &answer)); to_vb(&answer);
+}
+static void to_vb(const lx_message_t *m) { lx_message_t answer; if (!m->kind || deaf) return; lx_vb_receive(&vb, m, (uint32_t)now_ms, &answer); to_ab(&answer); }
+static void go(uint64_t ms) {
+    while (now_ms < ms) {
+        lx_message_t m;
+        now_ms += 10;
+        if (next_beat && now_ms >= next_beat) { assert(thread_comm_note_groundstation_heartbeat(now_ms) == 0); @NOTE@ next_beat += 500; }
+        lx_vb_service(&vb, (uint32_t)now_ms, &m); to_ab(&m);
+        if (lx_vb_pilot_due(&vb, (uint32_t)now_ms)) lx_vb_pilot_opened(&vb);
+        assert(launch_link_service((uint32_t)now_ms, &m)); to_vb(&m);
+        control(); safety_check_heartbeat();
+    }
+}
+static void press(uint64_t stamp) { lx_vb_start(&vb, stamp, (uint32_t)stamp + 5000U, (uint32_t)stamp + 10000U, (uint32_t)now_ms); }
+static void state_launch(uint64_t stamp) { assert(thread_comm_apply_network_flight_state(ACTUATOR_FLIGHT_STATE_LAUNCH, stamp) == TX_SUCCESS); }
+static uint8_t aborted(void) { return thread_comm_get_abort(); }
+int main(int argc, char **argv) {
+    assert(argc == 4);
+#define CASE(name) (!strcmp(argv[1], name))
+    const uint8_t state = (uint8_t)atoi(argv[2]);
+    const int reset = CASE("reset_waiting") ? 1 : CASE("reset_confirmed") ? 2 : 0;
+    TX_BYTE_POOL pool = {0};
+    (void)read_outputs; (void)prepare;
+    assert(thread_comm_init(&pool) == 0); board_recovery_bind_owner(read_out, prepare, finish); @BIND@
+    assert(thread_comm_set_flight_state(state) == 0);
+    assert(thread_comm_note_groundstation_heartbeat(1) == 0); next_beat = 500; go(10000);
+    int live = 0; /* the Launch went through */
+    if (CASE("no_launch")) (void)0;
+    else if (CASE("state_only")) state_launch(10001);
+    else if (CASE("too_old")) { press(4000); vb.igniter_at = vb.pilot_at = (uint32_t)now_ms + 3000U; state_launch(10001); }
+    else if (CASE("not_confirmed")) { press(10000); state_launch(10001); deaf = 1; }             /* AB's answer is lost */
+    else if (CASE("vb_gone")) { press(10000); state_launch(10001); deaf = 1; go(10050); silent = 1; }
+    else if (CASE("vb_cancels")) { press(10000); state_launch(10001); go(12000); lx_vb_cancel(&vb, LX_ABORT_CONTINUITY, (uint32_t)now_ms); }
+    else if (CASE("vb_cancels_late")) { press(10000); state_launch(10001); go(12000); deaf = silent = 1; go(17000); deaf = silent = 0; lx_vb_cancel(&vb, LX_ABORT_CONTINUITY, (uint32_t)now_ms); }
+    else if (CASE("confirmed") || reset) { if (reset == 1) deaf = 1; press(10000); state_launch(10001); live = reset != 1; }
+    else return 2;
+    go(26000);
+    if (live) assert(fired);
+    if (reset) { /* Only the backup registers stay. */
+        const uint8_t mark = launch_latch;
+        @RESET@
+        launch_latch = mark; assert(thread_comm_init(&pool) == 0); board_recovery_bind_owner(read_out, prepare, finish); @BIND@
+        silent = deaf = 1; assert(thread_comm_note_groundstation_heartbeat(now_ms) == 0); state_launch(10002);
+    }
+    assert(!aborted());
+    if (!strcmp(argv[3], "pressure")) assert(thread_comm_request_automatic_abort(1U) == !live && aborted() == !live);
+    else if (!strcmp(argv[3], "station")) assert(thread_comm_request_automatic_abort(0U) == !live && aborted() == !live);
+    else if (!strcmp(argv[3], "link")) {
+        next_beat = 0; out |= 2U; go(now_ms + 10600); assert(aborted() == !live); go(now_ms + 120000); assert(aborted() == !live);
+    } else if (!strcmp(argv[3], "close")) { /* The Valve Board's overpressure close is taken, an automatic open is not. */
+        thread_comm_msg_t m; uint32_t e = 0;
+        assert(thread_comm_admit_network_automatic((thread_comm_msg_t){.cmd = CMD_NITROUS_CLOSE, .timestamp_ms = 90000}, 90000) == TX_SUCCESS);
+        assert((thread_comm_receive_owned(&m, &e) == TX_SUCCESS) == !live);
+        if (!CASE("no_launch")) {
+            assert(thread_comm_admit_network_automatic((thread_comm_msg_t){.cmd = CMD_NITROUS_OPEN, .timestamp_ms = 90001}, 90001) == TX_SUCCESS);
+            assert(thread_comm_receive_owned(&m, &e) != TX_SUCCESS);
+        }
+    } else return 2;
+    return 0;
+}
+"""
+RESET = ('g_thread_comm_initialized = 0; g_thread_comm_abort = 0; memset(&g_accepted_launch, 0, sizeof g_accepted_launch); '
+         'g_launch_continuity = 0; g_safety_report_closing = 0; running = 0; out = 0; '
+         'g_thread_comm_flight_state = ACTUATOR_FLIGHT_STATE_STARTUP; ')
+
+
+def build(cls, root=ROOT, link=None, note='thread_comm_note_link_heartbeat(now_ms, now_ms);',
+          bind='launch_link_init(); assert(thread_comm_bind_launch_stop(stop) == 0);',
+          reset='g_launch_mark_owned = 0; memset(&g_ab, 0, sizeof g_ab); memset(&g_confirm, 0, sizeof g_confirm);'):
+    owner = (root / 'Core/Src/thread_comm.c').read_text()
+    safety = (root / 'Core/Src/safety_task.c').read_text()
+    fixture = ast.parse((root / 'tests/test_board_recovery_owner.py').read_text())
+    strings = [n.value for n in ast.walk(fixture) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+    tx = next(s for s in strings if 'typedef unsigned UINT;' in s)
+    code = next(s for s in strings if 'PRODUCTION' in s and 'int main(void)' in s)
+    code = code[:code.index('int main(void)')].replace('PRODUCTION', owner)
+    limits = '\n'.join(re.findall(r'#define SAFETY_(?:LINK_ABORT|INITIAL_HEARTBEAT|HEARTBEAT_TIMEOUT)_MS .*', safety))
+    link = link or (root / 'Core/Src/launch_link.c').read_text()
+    harness = HARNESS.replace('@CHECK@', limits + '\n' + function(safety, 'safety_check_heartbeat')).replace('@LINK@', link)
+    harness = harness.replace('@NOTE@', note).replace('@BIND@', bind).replace('@RESET@', RESET + reset)
+    cls.tmp = tempfile.TemporaryDirectory(prefix='launch-protection-')
+    cls.addClassCleanup(cls.tmp.cleanup)
+    p = pathlib.Path(cls.tmp.name)
+    (p / 'tx_api.h').write_text(tx)
+    (p / 'test.c').write_text('#include <stdbool.h>\n' + code + harness)
+    cls.exe = p / 'test'
+    subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined', '-I' + str(p),
+                    '-I' + str(root / 'Core/Inc'), '-I' + str(ROOT / 'Core/Inc'), str(p / 'test.c'),
+                    str(ROOT / 'Core/Src/launch_exchange.c'), '-o', str(cls.exe)], check=True)
+
+
+class LaunchProtectionTests(unittest.TestCase):
+    FAILED = ('state_only', 'too_old', 'not_confirmed', 'vb_gone', 'vb_cancels', 'vb_cancels_late', 'reset_waiting')
+    THROUGH = ('confirmed', 'reset_confirmed')
+    CAUSES = ('pressure', 'station', 'link', 'close')
+
+    @classmethod
+    def setUpClass(cls):
+        build(cls)
+
+    def each(self, cases):
+        failed = []
+        for case in cases:
+            for cause in self.CAUSES:
+                for state in ('2', '6'):
+                    r = subprocess.run([str(self.exe), case, state, cause], capture_output=True, text=True)
+                    if r.returncode:
+                        failed.append((case, cause, state, r.stderr.strip().splitlines()[:1]))
+        self.assertEqual(failed, [])
+
+    def test_without_a_launch_every_protection_works(self):
+        self.each(('no_launch',))
+
+    def test_a_failed_launch_leaves_every_protection_on(self):
+        self.each(self.FAILED)
+
+    def test_a_confirmed_launch_never_aborts_by_itself(self):
+        self.each(self.THROUGH)
+
+
+if __name__ == '__main__':
+    unittest.main()

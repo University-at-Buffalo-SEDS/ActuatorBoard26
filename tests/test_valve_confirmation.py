@@ -18,6 +18,7 @@ class ValveConfirmationTests(unittest.TestCase):
         raw=function(source,'apply_automatic_valve')+'\n'+function(source,'apply_manual_valve_locked')
         code = r'''
 #include <assert.h>
+#include <stdbool.h>
 #include <stdint.h>
 enum { CMD_NITROGEN_OPEN=9, CMD_NITROUS_OPEN=10,
        CMD_NITROGEN_CLOSE=12, CMD_NITROUS_CLOSE=13, CMD_IGNITER_ON=6, CMD_IGNITER_OFF=7 };
@@ -30,6 +31,7 @@ static uint8_t thread_comm_refusal_reason(uint64_t t, uint32_t epoch) { assert(t
 static int solenoidOn(int *p) { (void)p; return reject_open ? -1 : 0; }
 static void solenoidOff(int *p) { (void)p; }
 static uint8_t g_launch_sequence_active,g_launch_sequence_igniter_started,g_launch_sequence_holdoff_active;
+static void launch_link_by_hand_locked(int on){(void)on;}
 static int igniter_on(void){return 0;}static void igniter_off(void){}
 static int thread_comm_manual_effect_owned(uint64_t t,uint32_t epoch,void(*apply)(void*),void*p){(void)t;assert(epoch==7);if(aborted)return 0;apply(p);return 1;}
 #define thread_comm_manual_open_owned thread_comm_manual_effect_owned

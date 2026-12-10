@@ -6,6 +6,7 @@
 #include "safety_diagnostics.h"
 #include "can_bus.h"
 #include "thread_comm.h"
+#include "launch_network.h"
 #include "main.h"
 #include "ota_stream.h"
 TX_THREAD telemetry_thread;
@@ -149,6 +150,7 @@ void telemetry_thread_entry(ULONG initial_input)
         (void)telemetry_poll_timesync();
         ota_stream_poll();
         (void)process_all_queues_timeout(TELEMETRY_QUEUE_SERVICE_BUDGET_MS);
+        launch_network_service();
         telemetry_report_safety_abort();
         telemetry_push_abort_status();
         telemetry_report_adc_warning();

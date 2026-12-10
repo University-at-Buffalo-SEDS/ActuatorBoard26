@@ -48,6 +48,23 @@ uint8_t thread_comm_launch_last_refusal(void);
 /* Counts every new Launch refused with a reason (pair with the call above). */
 uint32_t thread_comm_launch_refusal_count(void);
 UINT thread_comm_admit_network_launch_original_at(thread_comm_msg_t msg,const char*sender,uint32_t sender_len,uint64_t observed_utc,uint32_t observed_tick,uint32_t(*monotonic_now)(void));
+/* ---- For launch_link.c. visit runs under the state owner; 0: busy, not run.
+ * The *_locked functions may only be called from there. ---- */
+uint8_t thread_comm_launch_visit(void (*visit)(void *), void *context);
+/* Called at every end of a launch on this board, with the cause (LX_* of launch_exchange.h). */
+void thread_comm_bind_launch_ended(void (*ended)(uint8_t cause));
+/* Igniter off at once and its sequence stopped. */
+UINT thread_comm_bind_launch_stop(void (*stop)(void));
+/* Why a new launch is refused now (board_refusal.h), 0: it is not. */
+uint8_t thread_comm_launch_refusal_locked(uint64_t stamp);
+uint8_t thread_comm_abort_cause_locked(void);
+/* Confirmed by the Valve Board: sets the launch latch (automatic aborts off) and
+ * hands the sequence to the control task, which holds it some ms later. */
+void thread_comm_launch_stage_locked(uint64_t stamp, uint32_t igniter_at);
+uint8_t thread_comm_launch_held_locked(uint64_t stamp);
+/* Takes both back; may be called again. */
+void thread_comm_launch_drop_locked(uint64_t stamp);
+uint8_t thread_comm_igniter_output_locked(void);
 /* Network FLIGHT_STATE (contract set (a)): Startup, Idle, Fill, Armed, Launch,
  * Landed, Aborted and InFlight. RETIRED members are never on the wire: a
  * receiver maps them on receipt (flight_state_cache.h). The names stay

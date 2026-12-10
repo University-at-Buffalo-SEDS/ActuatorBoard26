@@ -23,9 +23,11 @@ static uint32_t g_thread_comm_flight_state;static int g_thread_comm_state_mutex;
 static unsigned stops,attempts,failures=1;static uint64_t now_utc=9000,cutoff=0,captured_stamp;static ULONG now=1000;
 static UINT tx_mutex_get(int*a,ULONG b){(void)a;(void)b;return 0;}
 static UINT tx_mutex_put(int*a){(void)a;return 0;}
-static uint8_t board_launch_latch_is_set(void){return 0;}
+static uint8_t launched;
+static uint8_t board_launch_latch_is_set(void){return launched;}
+enum{LX_ABORT_PRESSURE,LX_WRONG_STATE};
 
-static void thread_comm_latch_abort_locked(uint8_t m){(void)m;++stops;g_thread_comm_abort=1;}
+static void thread_comm_latch_abort_locked(uint8_t m,uint8_t cause){(void)m;(void)cause;++stops;g_thread_comm_abort=1;}
 static unsigned primask;
 static uint32_t __get_PRIMASK(void){return primask;}
 static void __disable_irq(void){primask=1;}
@@ -47,8 +49,8 @@ typedef void SedsRouter;
 static @@FRESH@@
 static @@REQUEST_FRESH@@
 static uint8_t board_recovery_manual_stop_source_allowed(void*r,const SedsPacketView*p){(void)r;(void)p;return 0;}
-static UINT thread_comm_request_manual_abort_original_utc(uint64_t t){(void)t;thread_comm_latch_abort_locked(1);return 0;}
-static UINT thread_comm_request_manual_abort(void){thread_comm_latch_abort_locked(1);return 0;}
+static UINT thread_comm_request_manual_abort_original_utc(uint64_t t){(void)t;thread_comm_latch_abort_locked(1,0);return 0;}
+static UINT thread_comm_request_manual_abort(void){thread_comm_latch_abort_locked(1,0);return 0;}
 static inline int telemetry_router_enter(void){return 1;}
 static inline int telemetry_router_leave(void){return 1;}
 @@ENUM@@
@@ -106,7 +108,8 @@ int main(int argc,char**argv){assert(argc==2);const char*test=argv[1];
  unsigned before_recovery=attempts;pending.reason=0;
  cutoff=10000;now_utc=11000;
  telemetry_event_clock_observe(11000,(uint32_t)now);
- if(!strcmp(test,"launch"))g_thread_comm_flight_state=7;
+ if(!strcmp(test,"launch"))launched=1; /* The flight state alone suppresses nothing. */
+ if(!strcmp(test,"fresh"))g_thread_comm_flight_state=7;
  telemetry_report_safety_abort();assert(attempts==before_recovery);
  /* Already-retained packets are not recalled; receiver retirement still wins. */
  SedsPacketView p={.payload=(const uint8_t*)captured,.payload_len=strlen(captured),.timestamp=captured_stamp,.ty=SEDS_DT_ABORT};

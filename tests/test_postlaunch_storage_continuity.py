@@ -28,13 +28,6 @@ def compile_case(code,case,inline_state=False):
  code=code.replace('thread_comm_admit_network_launch_original(', 'fixture_timed_launch(')
  effective=re.sub(r'#ifdef VB\n.*?#endif','',code,flags=re.S) if BOARD_REPOSITORY=='ActuatorBoard26' else code
  if 'ULONG tx_time_get(void){' not in effective:code+='\nULONG tx_time_get(void){return 0;}\n'
- if 'SedsResult Valve_Command_handler(' in code:
-  telemetry=(ROOT/'Core/Src/telemetry.c').read_text()
-  adapter='\n#include "board_stamp.h"\n/* SEDSnet age fixture: network time 10000 in epoch 0. */\nstatic uint8_t board_recovery_stamp_age(void*r,uint64_t s,int64_t*age){(void)r;if(board_stamp_epoch(s))return 0;*age=(int64_t)10000-(int64_t)board_stamp_ms(s);return 1;}\n'
-  if 'g_router' not in code:adapter='static struct{void*r;}g_router={(void*)1};\n'+adapter
-  helpers=adapter+function(telemetry,'launch_monotonic_tick')+'\n'+function(telemetry,'admit_timed_launch')+'\n'
-  code=code.replace('SedsResult Valve_Command_handler(',helpers+'SedsResult Valve_Command_handler(')
-  code=code.replace('static struct{void*r;}g_router;','static struct{void*r;}g_router={(void*)1};')
  with tempfile.TemporaryDirectory(prefix='postlaunch-storage-')as temp:
   p=Path(temp);(p/'main.h').write_text(literal(BASE/'tests/test_recovery_durable_barrier.py','MAIN'))
   tree=ast.parse((BASE/'tests/test_board_recovery_owner.py').read_text())
@@ -45,39 +38,23 @@ def compile_case(code,case,inline_state=False):
   assert result.returncode==0,result.stdout+result.stderr
   return result
 class PostlaunchStorageContinuityTests(unittest.TestCase):
- def test_actual_callback_full_queue_refusal_retry_must_really_commit_original_once(self):
-  telemetry=(ROOT/'Core/Src/telemetry.c').read_text()
-  try:replay=function(telemetry,'is_replayed_igniter_sequence_command')
-  except AssertionError:replay=''
-  code=prefix()+r'''
-typedef int SedsResult;
-#define SEDS_OK 0
-#define SEDS_ERR -1
-#define SEDS_BAD_ARG -2
-#define SEDS_IO -3
-#define SEDS_PERMISSION_DENIED -11
-#define SEDS_HANDLER_ERROR -4
-typedef struct{uint32_t ty;const char*sender;size_t sender_len;uint64_t timestamp;const uint8_t*payload;size_t payload_len;uint16_t time_epoch;}SedsPacketView;
-static unsigned g_command_queue_drop_count;
-static int board_recovery_sync_command_cutoff(void){return SEDS_OK;}
-static bool board_recovery_command_is_stale(const SedsPacketView*p){(void)p;return false;}
-#include "board_refusal.h"
-static uint8_t board_recovery_command_stale_reason(const SedsPacketView*p){(void)p;return 0;}
-static int32_t seds_pkt_get_u8(const SedsPacketView*p,uint8_t*out,size_t count){assert(count==1U);*out=p->payload[0];return 1;}
-'''+replay+'\n'+function(telemetry,'Valve_Command_handler')+r'''
+ def test_full_queue_takes_the_launch_with_a_later_confirm_once(self):
+  peer=(ROOT/'tests/fixtures/launch_exchange/valve_board.inc').read_text()
+  code=prefix()+'\nULONG tx_time_get(void){return 20000;}\n'+(ROOT/'Core/Src/launch_link.c').read_text()+(ROOT/'Core/Src/launch_exchange.c').read_text()+r'''
+static void stop(void){}
+#define PASS() ((void)0)
+'''+peer+r'''
 int main(int argc,char**argv){
- (void)argv;assert(argc==2);board_abort_latch_init();TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==TX_SUCCESS);
- thread_comm_msg_t filler={.cmd=CMD_IGNITER_OFF,.timestamp_ms=100};
- for(unsigned i=0;i<THREAD_COMM_QUEUE_DEPTH;i++)assert(thread_comm_send(filler,TX_NO_WAIT)==TX_SUCCESS);
- const uint8_t command=CMD_IGNITER_SEQUENCE;
- const SedsPacketView original={.sender="GS",.sender_len=2,.timestamp=10000,.payload=&command,.payload_len=1};
- assert(Valve_Command_handler(&original,0)==SEDS_ERR);
- thread_comm_msg_t message;assert(thread_comm_receive(&message,TX_NO_WAIT)==TX_SUCCESS);
- assert(Valve_Command_handler(&original,0)==SEDS_OK);
+ (void)argv;(void)launch_link_service;assert(argc==2);board_abort_latch_init();TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==TX_SUCCESS);
+ launch_link_init();assert(thread_comm_bind_launch_stop(stop)==TX_SUCCESS);
+ thread_comm_msg_t message={.cmd=CMD_IGNITER_OFF,.timestamp_ms=100};
+ for(unsigned i=0;i<THREAD_COMM_QUEUE_DEPTH;i++)assert(thread_comm_send(message,TX_NO_WAIT)==TX_SUCCESS);
+ assert(!exchange_launch(10000,0,20000)&&!board_launch_latch_is_set());
+ assert(thread_comm_receive(&message,TX_NO_WAIT)==TX_SUCCESS);
+ assert(!exchange_launch(10000,0,20000)&&!exchange_launch(10000,0,20000)&&board_launch_latch_is_set());
  unsigned launches=0;uint32_t epoch=0;
  while(thread_comm_receive_owned(&message,&epoch)==TX_SUCCESS)if(message.cmd==CMD_IGNITER_SEQUENCE)launches++;
- fprintf(stderr,"ACTUAL_CALLBACK fullqueue_refused_then_same_original_retry_launch_entries=%u\n",launches);
- assert(launches==1U&&"replayed OK must own the actual original Launch queue entry");return 0;
+ assert(launches==1U);return 0;
 }
 '''
   compile_case(code,'fullqueue-retry')
@@ -125,6 +102,7 @@ static void stepperSleep(int*p){(void)p;}
 static void stepperStopAsleepImmediate(int*p){(void)p;}
 static void all_fill_outputs_off(void){}
 static void fill_stop_locked(bool blocked,void*p){(void)blocked;(void)p;}
+static int launch_link_igniter_on_locked(uint64_t stamp){assert(stamp==10000);return 1;}
 static int igniter;
 static void igniterOnLaunch(int*hw){(void)hw;physical_on++;}
 static void igniter_off(void){physical_off++;g_igniter_on=0;}

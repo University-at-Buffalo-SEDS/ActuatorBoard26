@@ -42,6 +42,8 @@ GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *port,uint16_t pin) {
 static igniter_t igniter={.en_port=&enable_port,.en_pin=1u<<7,.fault_port=&fault_port,.fault_pin=1u<<3};
 static ULONG ticks;static ULONG tx_time_get(void){return ticks;}
 static uint8_t g_igniter_on,g_launch_sequence_active,g_launch_sequence_igniter_started,g_launch_sequence_holdoff_active;
+static struct{uint64_t source_utc;}g_launch_owner={42};static unsigned cancelled;
+static int launch_link_igniter_on_locked(uint64_t stamp){assert(stamp==42);return !cancelled;}
 static ULONG g_launch_sequence_igniter_start_ticks,g_launch_sequence_igniter_stop_ticks,g_launch_sequence_holdoff_start_ticks;
 PRODUCTION
 /* Returns nothing: the igniter is on from 5 s to 15 s after the press and at no other time. */
@@ -62,6 +64,10 @@ int main(void) {
     launch(0,120000);     /* low the whole time */
     launch(0,60000);      /* high again long after the launch */
     launch(4000,5001);launch(5001,15001);launch(14999,60000);
+    /* Cancelled before it was due: never on. */
+    cancelled=1U;g_launch_sequence_active=1U;g_launch_sequence_igniter_start_ticks=ticks+10U;
+    for(unsigned t=0;t<20000U;t++,ticks++){service_launch_sequence_locked(0);assert(enabled==GPIO_PIN_RESET);}
+    assert(!g_launch_sequence_active);
     /* The button keeps its check. */
     fault=GPIO_PIN_RESET;assert(!igniter_on()&&enabled==GPIO_PIN_RESET&&!g_igniter_on);
     fault=GPIO_PIN_SET;assert(igniter_on()&&enabled==GPIO_PIN_SET&&g_igniter_on);igniter_off();

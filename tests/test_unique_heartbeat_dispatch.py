@@ -18,10 +18,12 @@ typedef int SedsResult;
 #define SEDS_DT_HEARTBEAT 106U
 #define SEDS_DT_ACTUATOR_COMMAND 218702105U
 #define SEDS_DT_AB_FILL_DRIVE_SETTINGS 257107486U
+#define SEDS_DT_LAUNCH_EXCHANGE 202U
 #define TX_SUCCESS 0
 typedef struct {uint32_t ty;const char*sender;size_t sender_len;const void*payload;size_t payload_len;uint64_t timestamp;uint16_t time_epoch;} SedsPacketView;
 static struct{void*r;}g_router={(void*)1};
-static unsigned settings_calls;
+static unsigned settings_calls,exchanges;
+static void launch_network_handle(const SedsPacketView*p){assert(p->ty==SEDS_DT_LAUNCH_EXCHANGE);exchanges++;}
 static SedsResult fill_settings_handle(void*r,const SedsPacketView*p){assert(r==(void*)1&&p->ty==SEDS_DT_AB_FILL_DRIVE_SETTINGS);settings_calls++;return 19;}
 static uint64_t now,last,link_at,link_stamp;
 static uint32_t aborted,commands,g_heartbeat_handler_count,g_heartbeat_handler_error_count;
@@ -45,6 +47,7 @@ p.time_epoch=4;p.timestamp=5;assert(control_packet_handler(&p,NULL)==SEDS_OK&&li
 p.sender="GB";p.sender_len=2;p.time_epoch=9;assert(control_packet_handler(&p,NULL)==SEDS_OK&&link_stamp==((UINT64_C(4)<<48)|5U));
 p.sender="@addr:3561204631";p.sender_len=16;
 aborted=1;now=12000;assert(control_packet_handler(&p,NULL)==SEDS_OK);assert(last==11000&&!commands);aborted=0;
+p.ty=SEDS_DT_LAUNCH_EXCHANGE;assert(control_packet_handler(&p,NULL)==SEDS_OK&&exchanges==1&&!commands);
 p.ty=7;assert(control_packet_handler(&p,NULL)==SEDS_OK&&!commands);
 p.ty=SEDS_DT_ACTUATOR_COMMAND;assert(control_packet_handler(&p,NULL)==17&&commands==1);assert(control_packet_handler(NULL,NULL)==SEDS_BAD_ARG&&commands==2);
 p.ty=SEDS_DT_AB_FILL_DRIVE_SETTINGS;assert(control_packet_handler(&p,NULL)==19&&settings_calls==1&&commands==2);

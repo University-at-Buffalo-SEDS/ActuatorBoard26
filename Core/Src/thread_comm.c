@@ -1,4 +1,5 @@
 #include "persistent_store_health.h"
+#include "launch_exchange.h"
 #include "thread_comm.h"
 #include "board_abort_latch.h"
 #include "board_recovery.h"
@@ -85,7 +86,14 @@ static struct {
 } g_accepted_launch;
 static uint32_t g_launch_serial;
 static _Atomic uint8_t g_launch_continuity;
+static void (*g_launch_ended)(uint8_t);
+static void (*g_launch_stop)(void);
+static uint8_t g_launch_end_cause=LX_WRONG_STATE; /* Of the Abort being latched, else a recovery. */
+static uint8_t g_abort_cause=LX_WRONG_STATE;      /* Of the latched Abort; not known after a reset. */
+static uint8_t g_launch_mark_owned;               /* The launch latch was set by g_accepted_launch. */
+static uint8_t g_launch_mark_clear_pending;
 static void launch_revoke_locked(void) {
+ if(g_launch_ended)g_launch_ended(g_launch_end_cause);
  g_accepted_launch.phase=LAUNCH_NONE;
  atomic_store_explicit(&g_launch_continuity,0U,memory_order_release);
 }
@@ -159,13 +167,14 @@ void thread_comm_launch_complete_owned(const thread_comm_launch_owner_t*owner) {
  if(launch_token_current_locked(owner)&&g_accepted_launch.phase==LAUNCH_RUNNING)g_accepted_launch.phase=LAUNCH_COMPLETED;
  (void)tx_mutex_put(&g_thread_comm_state_mutex);
 }
-static void thread_comm_latch_abort_locked(uint8_t new_manual_intent)
+static void thread_comm_latch_abort_locked(uint8_t new_manual_intent, uint8_t cause)
 {
+    if (g_thread_comm_abort == 0U) g_abort_cause = cause;
+    g_launch_end_cause = cause;
     launch_revoke_locked();
+    g_launch_end_cause = LX_WRONG_STATE;
     const uint8_t new_owner = new_manual_intent != 0U || g_thread_comm_abort == 0U || g_recovery_pending != 0U;
-    if (new_owner && g_thread_comm_recovery_epoch != 0U) {
-        launch_revoke_locked();g_thread_comm_recovery_epoch++;
-    }
+    if (new_owner && g_thread_comm_recovery_epoch != 0U) g_thread_comm_recovery_epoch++;
     g_recovery_pending = 0U;
     if (new_owner) {
         g_safety_report.reason = 0U;
@@ -201,6 +210,7 @@ void thread_comm_service_safety_publication(void)
         !g_thread_comm_abort && !g_recovery_pending && persistent_store_controls_ready()) {
         if (board_launch_latch_set_verified()) g_safety_report_closing = 3U;
     }
+    if (g_launch_mark_clear_pending && !board_launch_latch_is_set()) g_launch_mark_clear_pending = !board_launch_latch_clear();
     if (tx_mutex_put(&g_thread_comm_state_mutex) != TX_SUCCESS)
         g_command_admission_fault = 1U;
 }
@@ -222,7 +232,7 @@ UINT thread_comm_bind_link_close_apply(void (*apply)(void))
 }
 /* heartbeat_ms is the heartbeat the caller found too old; a newer one wins. An
  * accepted Launch keeps its igniter until its sequence is complete. The launch
- * latch alone is no Launch: it also stays after a refused one and after a reset. */
+ * latch alone is no Launch: it stays after a reset. */
 uint8_t thread_comm_link_loss_close(uint64_t heartbeat_ms)
 {
     if (!g_thread_comm_initialized ||
@@ -230,7 +240,6 @@ uint8_t thread_comm_link_loss_close(uint64_t heartbeat_ms)
     uint8_t closed = 0U;
     if (g_link_close_apply && !g_thread_comm_abort &&
         (g_accepted_launch.phase == LAUNCH_NONE || g_accepted_launch.phase == LAUNCH_COMPLETED) &&
-        g_thread_comm_flight_state < ACTUATOR_FLIGHT_STATE_LAUNCH &&
         heartbeat_ms == g_thread_comm_groundstation_heartbeat_ms) {
         g_link_hold = 1U;
         g_link_back_ms = 0ULL;
@@ -295,9 +304,8 @@ uint8_t thread_comm_request_local_abort(uint32_t reason, uint64_t at_ms,
     if (!g_safety_report_closing && !board_launch_latch_is_set() && !g_thread_comm_abort &&
         (heartbeat_only ? (heartbeat_ms == g_thread_comm_groundstation_heartbeat_ms &&
                            (g_link_closed || g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_IDLE))
-                        : g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_STARTUP) &&
-        g_thread_comm_flight_state < ACTUATOR_FLIGHT_STATE_LAUNCH) {
-        thread_comm_latch_abort_locked(0U);
+                        : g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_STARTUP)) {
+        thread_comm_latch_abort_locked(0U, heartbeat_only ? LX_ABORT_LINK : LX_WRONG_STATE);
         safety_record_first_abort(reason, at_ms, heartbeat_ms, observed_state, detail, 0U, original_utc);
         if (!heartbeat_only)
             g_safety_report = (thread_comm_safety_report_t){.original_utc=original_utc, .reason=reason, .epoch=g_thread_comm_recovery_epoch};
@@ -577,9 +585,8 @@ uint8_t thread_comm_request_automatic_abort(uint8_t overpressure)
         return 0U;
     }
     if (g_safety_report_closing == 0U && board_launch_latch_is_set() == 0U && g_thread_comm_abort == 0U &&
-        (overpressure || g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_STARTUP) &&
-        g_thread_comm_flight_state < ACTUATOR_FLIGHT_STATE_LAUNCH) {
-        thread_comm_latch_abort_locked(0U);
+        (overpressure || g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_STARTUP)) {
+        thread_comm_latch_abort_locked(0U, overpressure ? LX_ABORT_PRESSURE : LX_WRONG_STATE);
         claimed = 1U;
     }
     (void)tx_mutex_put(&g_thread_comm_state_mutex);
@@ -597,9 +604,8 @@ uint8_t thread_comm_request_heartbeat_abort(void)
         return 0U;
     }
     if (g_safety_report_closing == 0U && board_launch_latch_is_set() == 0U && g_thread_comm_abort == 0U &&
-        g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_IDLE &&
-        g_thread_comm_flight_state < ACTUATOR_FLIGHT_STATE_LAUNCH) {
-        thread_comm_latch_abort_locked(0U);
+        g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_IDLE) {
+        thread_comm_latch_abort_locked(0U, LX_ABORT_LINK);
         claimed = 1U;
     }
     (void)tx_mutex_put(&g_thread_comm_state_mutex);
@@ -615,7 +621,7 @@ UINT thread_comm_request_manual_abort_original_utc(uint64_t source)
     if (status != TX_SUCCESS) return status;
     if (!board_recovery_manual_time_retired(source)) {
         /* Existing epoch/latch retirement precedes every physical effect. */
-        thread_comm_latch_abort_locked(1U);
+        thread_comm_latch_abort_locked(1U, LX_ABORT_OPERATOR);
         if (g_manual_stop_apply) g_manual_stop_apply();
     }
     return tx_mutex_put(&g_thread_comm_state_mutex);
@@ -638,7 +644,7 @@ UINT thread_comm_set_abort(uint8_t abort_requested)
 
     if (abort_requested != 0U)
     {
-        thread_comm_latch_abort_locked(0U);
+        thread_comm_latch_abort_locked(0U, LX_WRONG_STATE);
     }
 
     status = tx_mutex_put(&g_thread_comm_state_mutex);
@@ -725,11 +731,9 @@ UINT thread_comm_set_flight_state(uint8_t flight_state)
         (void)tx_mutex_put(&g_thread_comm_state_mutex);
         return TX_QUEUE_ERROR;
     }
-    if (flight_state_launched(flight_state)) {
-        if (g_thread_comm_abort != 0U || safety_launch_inhibit_locked() == 0U) {
-            (void)tx_mutex_put(&g_thread_comm_state_mutex);
-            return TX_QUEUE_ERROR;
-        }
+    if (flight_state_launched(flight_state) && g_thread_comm_abort != 0U) {
+        (void)tx_mutex_put(&g_thread_comm_state_mutex);
+        return TX_QUEUE_ERROR;
     }
     g_thread_comm_flight_state = flight_state;
 
@@ -758,17 +762,10 @@ static UINT thread_comm_apply_managed_flight_state_impl(uint8_t flight_state, ui
         (void)tx_mutex_put(&g_thread_comm_state_mutex);
         return TX_QUEUE_ERROR;
     }
-    /* Managed progression is metadata, not another physical Launch admission.
-     * Once inhibition completed, later backup loss cannot create a NEW Stop.
-     * Initial/physical admissions still use the checked write independently. */
-    if (flight_state_launched(flight_state) &&
-        g_safety_report_closing != 3U && !board_launch_latch_was_verified() &&
-        safety_launch_inhibit_locked() == 0U) {
-        (void)tx_mutex_put(&g_thread_comm_state_mutex);
-        return TX_QUEUE_ERROR;
-    }
+    /* Launch, InFlight or Landed from the network switches no automatic abort
+     * off: only a launch confirmed by the Valve Board does (launch_link.c). */
     g_thread_comm_flight_state = flight_state;
-    if (flight_state == ACTUATOR_FLIGHT_STATE_ABORTED) thread_comm_latch_abort_locked(0U);
+    if (flight_state == ACTUATOR_FLIGHT_STATE_ABORTED) thread_comm_latch_abort_locked(0U, LX_WRONG_STATE);
     return tx_mutex_put(&g_thread_comm_state_mutex);
 }
 
@@ -796,8 +793,7 @@ uint8_t thread_comm_abort_allowed(void)
 {
     const uint8_t flight_state = thread_comm_get_flight_state();
     return ((board_launch_latch_is_set() == 0U) &&
-            (flight_state > ACTUATOR_FLIGHT_STATE_STARTUP) &&
-            (flight_state < ACTUATOR_FLIGHT_STATE_LAUNCH))
+            (flight_state > ACTUATOR_FLIGHT_STATE_STARTUP))
                ? 1U
                : 0U;
 }
@@ -807,8 +803,7 @@ uint8_t thread_comm_heartbeat_abort_allowed(void)
 {
     const uint8_t flight_state = thread_comm_get_flight_state();
     return ((board_launch_latch_is_set() == 0U) &&
-            (flight_state > ACTUATOR_FLIGHT_STATE_IDLE) &&
-            (flight_state < ACTUATOR_FLIGHT_STATE_LAUNCH))
+            (flight_state > ACTUATOR_FLIGHT_STATE_IDLE))
                ? 1U
                : 0U;
 }
@@ -974,6 +969,65 @@ static UINT thread_comm_admit_launch_impl(thread_comm_msg_t msg,uint8_t network,
  }
  return status;
 }
+uint8_t thread_comm_launch_visit(void (*visit)(void *), void *context)
+{
+    if (!g_thread_comm_initialized || tx_mutex_get(&g_thread_comm_state_mutex, TX_NO_WAIT) != TX_SUCCESS) return 0U;
+    visit(context);
+    (void)command_state_release();
+    return 1U;
+}
+void thread_comm_bind_launch_ended(void (*ended)(uint8_t)) { g_launch_ended = ended; }
+UINT thread_comm_bind_launch_stop(void (*stop)(void))
+{
+    if (!g_thread_comm_initialized || tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return TX_MUTEX_ERROR;
+    g_launch_stop = stop;
+    return tx_mutex_put(&g_thread_comm_state_mutex);
+}
+uint8_t thread_comm_abort_cause_locked(void) { return g_abort_cause; }
+uint8_t thread_comm_launch_refusal_locked(uint64_t stamp)
+{
+    const uint8_t reason = launch_refusal_locked(1U, stamp, 1U);
+    return reason == BOARD_REFUSAL_INTERLOCK && g_accepted_launch.phase == LAUNCH_NONE && g_launch_serial < UINT32_MAX - 1U
+        ? BOARD_REFUSAL_NONE : reason;
+}
+void thread_comm_launch_stage_locked(uint64_t stamp, uint32_t igniter_at)
+{
+    /* Without the stop the sequence could not be taken back. */
+    if (!g_launch_stop || thread_comm_launch_refusal_locked(stamp) != BOARD_REFUSAL_NONE) return;
+    const uint32_t slot = g_thread_comm_head;
+    if (thread_comm_send_owned_nowait((thread_comm_msg_t){.cmd = CMD_IGNITER_SEQUENCE, .timestamp_ms = stamp}) != TX_SUCCESS) return;
+    launch_accept_locked(stamp, 0, 0U, slot, g_launch_serial + 1U);
+    g_accepted_launch.deadline = igniter_at;
+    g_accepted_launch.deadline_valid = 1U;
+    if (!board_launch_latch_is_set()) g_launch_mark_owned = 1U;
+    if (!safety_launch_inhibit_locked()) thread_comm_launch_drop_locked(stamp); /* Tried again with the next CONFIRM. */
+}
+uint8_t thread_comm_launch_held_locked(uint64_t stamp)
+{
+    return (g_accepted_launch.phase == LAUNCH_RUNNING || g_accepted_launch.phase == LAUNCH_COMPLETED) &&
+        g_accepted_launch.owner.source_utc == stamp && launch_record_live_locked();
+}
+void thread_comm_launch_drop_locked(uint64_t stamp)
+{
+    if (g_accepted_launch.phase != LAUNCH_NONE) {
+        if (g_accepted_launch.owner.source_utc != stamp) return;
+        if (g_accepted_launch.phase != LAUNCH_COMPLETED) {
+            g_launch_stop();
+            atomic_store_explicit(&g_link_close_report, 1U, memory_order_release);
+        }
+        launch_revoke_locked();
+    }
+    if (g_launch_mark_owned) { /* Never the mark of an earlier launch. */
+        g_launch_mark_owned = 0U;
+        if (!g_thread_comm_abort) g_safety_report_closing = 0U;
+        g_launch_mark_clear_pending = !board_launch_latch_clear();
+    }
+}
+uint8_t thread_comm_igniter_output_locked(void)
+{
+    uint32_t mask = 0U;
+    return g_recovery_read_outputs != 0 && (g_recovery_read_outputs(&mask) & BOARD_RECOVERY_OUTPUTS_VALID) != 0U && (mask & 1U) != 0U;
+}
 UINT thread_comm_admit_launch(thread_comm_msg_t msg){return thread_comm_admit_launch_impl(msg,0U,0,0U,0U,0U,0);}
 UINT thread_comm_admit_network_launch(thread_comm_msg_t msg){return thread_comm_admit_launch_impl(msg,1U,0,0U,0U,0U,0);}
 UINT thread_comm_admit_network_launch_original(thread_comm_msg_t msg,const char*sender,uint32_t length){return thread_comm_admit_launch_impl(msg,1U,sender,length,0U,0U,0);}
@@ -982,6 +1036,13 @@ UINT thread_comm_admit_network_launch_original_at(thread_comm_msg_t msg,const ch
 /* Atomic against launch admission/state updates. A suppressed stale automatic
  * request is acknowledged without queueing or changing outputs. Genuine queue
  * refusal remains visible so reliable delivery may retry before launch. */
+/* After a launch nothing automatic. A Launch that is only announced or not confirmed
+ * yet refuses opens; closes pass, the Valve Board sends them on overpressure. */
+static uint8_t automatic_refused_locked(uint8_t command)
+{
+    return board_launch_latch_is_set() ||
+        (automatic_opens(command) && (flight_state_launched(g_thread_comm_flight_state) || g_accepted_launch.phase != LAUNCH_NONE));
+}
 static UINT thread_comm_admit_automatic_impl(thread_comm_msg_t msg, uint64_t timestamp_ms, uint8_t network)
 {
     if (!(msg.cmd == CMD_NITROGEN_OPEN || msg.cmd == CMD_NITROUS_OPEN ||
@@ -999,7 +1060,7 @@ static UINT thread_comm_admit_automatic_impl(thread_comm_msg_t msg, uint64_t tim
         status = g_command_admission_fault ? THREAD_COMM_COMMIT_UNCERTAIN : THREAD_COMM_STALE_TIMESTAMP;
         return command_state_release()?status:THREAD_COMM_COMMIT_UNCERTAIN;
     }
-    if (g_fill_configuration_pending == 0U && persistent_store_controls_ready() && board_launch_latch_is_set() == 0U && g_thread_comm_abort == 0U) {
+    if (g_fill_configuration_pending == 0U && persistent_store_controls_ready() && !automatic_refused_locked(msg.cmd) && g_thread_comm_abort == 0U) {
         msg.cmd |= THREAD_COMM_AUTOMATIC_TAG;
         status = thread_comm_send_owned_nowait(msg);
     }
@@ -1021,7 +1082,7 @@ uint8_t thread_comm_apply_automatic(thread_comm_msg_t msg, void (*apply)(uint8_t
           command == CMD_NITROGEN_CLOSE || command == CMD_NITROUS_CLOSE) || g_thread_comm_initialized == 0U ||
         tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return 0U;
     uint8_t applied = 0U;
-    if (!g_command_admission_fault && g_fill_configuration_pending == 0U && persistent_store_controls_ready() && board_launch_latch_is_set() == 0U && g_thread_comm_abort == 0U &&
+    if (!g_command_admission_fault && g_fill_configuration_pending == 0U && persistent_store_controls_ready() && !automatic_refused_locked(command) && g_thread_comm_abort == 0U &&
         !(automatic_opens(command) && link_hold_refuses_locked(msg.timestamp_ms)) && (msg.timestamp_ms == 0U || network_timestamp_allowed_locked(msg.timestamp_ms))) {
         apply(command);
         applied = 1U;
@@ -1174,6 +1235,7 @@ static void service_board_recovery(bool explicit_fresh_owner)
             if ((output_flags & (BOARD_RECOVERY_OUTPUTS_VALID | BOARD_RECOVERY_SAFE_OUTPUTS)) ==
                 (BOARD_RECOVERY_OUTPUTS_VALID | BOARD_RECOVERY_SAFE_OUTPUTS) &&
                 board_abort_latch_clear_for_recovery() != 0U) {
+                g_launch_mark_owned = g_launch_mark_clear_pending = 0U;
                 g_thread_comm_expected_outputs.n20_on = 0U;
                 g_thread_comm_expected_outputs.n2_on = 0U;
                 g_thread_comm_expected_outputs.igniter_on = 0U;
@@ -1361,7 +1423,7 @@ void board_recovery_bootstrap_retain_stop(void) {
  /* An old job's terminal cleanup is not a fresh manual Stop. */
  if(launch_retained_for_recovery_locked()){(void)command_state_release();return;}
  persistent_store_hold_bootstrap();
- g_bootstrap_finalizing=0U;g_bootstrap_binding.valid=0U;thread_comm_latch_abort_locked(0U);
+ g_bootstrap_finalizing=0U;g_bootstrap_binding.valid=0U;thread_comm_latch_abort_locked(0U, LX_WRONG_STATE);
  (void)board_abort_latch_prepare_recovery();(void)bootstrap_state_release();
 }
 
@@ -1449,7 +1511,7 @@ uint8_t thread_comm_apply_automatic_owned(thread_comm_msg_t msg,uint32_t epoch,v
           command == CMD_NITROGEN_CLOSE || command == CMD_NITROUS_CLOSE) || g_thread_comm_initialized == 0U ||
         tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return 0U;
     uint8_t applied = 0U;
-    if (!g_command_admission_fault && epoch==g_thread_comm_recovery_epoch && g_fill_configuration_pending == 0U && persistent_store_controls_ready() && board_launch_latch_is_set() == 0U && g_thread_comm_abort == 0U &&
+    if (!g_command_admission_fault && epoch==g_thread_comm_recovery_epoch && g_fill_configuration_pending == 0U && persistent_store_controls_ready() && !automatic_refused_locked(command) && g_thread_comm_abort == 0U &&
         (msg.timestamp_ms == 0U || network_timestamp_allowed_locked(msg.timestamp_ms))) {
         if (automatic_opens(command) && link_hold_refuses_locked(msg.timestamp_ms)) {
             board_refusal_note(command, BOARD_REFUSAL_STALE);

@@ -315,7 +315,7 @@ static void safety_check_heartbeat(void)
     /* Never heard at Startup/Idle: opens are refused since boot, so nothing is on.
      * Heartbeats are ignored while Abort is latched, so the time restarts
      * when supervision does. */
-    if (flight_state >= ACTUATOR_FLIGHT_STATE_LAUNCH || thread_comm_get_abort() != 0U ||
+    if (thread_comm_get_abort() != 0U ||
         (!heard && flight_state <= ACTUATOR_FLIGHT_STATE_IDLE))
     {
         safety_heartbeat_missing_since_ms = now_ms;

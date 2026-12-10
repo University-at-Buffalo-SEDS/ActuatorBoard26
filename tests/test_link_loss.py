@@ -80,6 +80,9 @@ static void queue_automatic(uint8_t command, uint64_t stamp) {
 }
 static uint32_t tick(void) { return (uint32_t)now_ms; }
 static void no_effect(void *c) { (void)c; }
+static void launch_stop(void) { ports[0].ODR = 0; }
+#define PASS() ((void)0)
+VALVE_BOARD
 static void fire(void *c) { (void)c; (void)igniter_on(); }
 static unsigned gas(void) { return ports[0].ODR | ports[1].ODR << 1 | ports[2].ODR << 2; }
 static const uint8_t opens[3] = {CMD_IGNITER_ON, CMD_NITROGEN_OPEN, CMD_NITROUS_OPEN};
@@ -107,6 +110,7 @@ int main(int argc, char **argv) {
     (void)read_outputs;
     board_recovery_bind_owner(recovery_read_outputs, prepare, finish);
     assert(thread_comm_bind_link_close_apply(link_close_apply_locked) == 0);
+    launch_link_init(); assert(thread_comm_bind_launch_stop(launch_stop) == 0); (void)launch_link_service;
     assert(thread_comm_set_flight_state(state) == 0);
     if (CASE("never_heard")) { /* Held from boot; a first link settles like a returning one. */
         refused(opens[port], T + 1);
@@ -127,20 +131,19 @@ int main(int argc, char **argv) {
     else if (port >= 3) ports[port].ODR = 1;
     const unsigned before = gas();
 
-    /* A latch without a Launch: reset after a Launch, or a Launch refused by a
-     * full queue. The close still works; the Abort stays with the latch. */
+    /* A latch without a Launch after a reset, and a Launch that a full queue kept out. */
     if (CASE("launch_latched") || CASE("launch_refused")) {
         if (CASE("launch_latched")) board_launch_latch_set();
         else {
             for (unsigned n = 0; n < THREAD_COMM_QUEUE_DEPTH; n++) queue(closes[(port + 1) % 3], T + 100);
-            thread_comm_msg_t msg = {.cmd = CMD_IGNITER_SEQUENCE, .timestamp_ms = T + 100};
-            assert(thread_comm_admit_network_launch_original_at(msg, "GS", 2U, T + 100, tick(), tick) != TX_SUCCESS);
+            assert(!exchange_launch(T + 100, 0, tick() + 2000U)); /* On for more than the press. */
             drain();
         }
-        assert(board_launch_latch_is_set() && gas() == before);
+        assert(board_launch_latch_is_set() == CASE("launch_latched") && gas() == before);
         check_at(1599); assert(gas() == before); check_at(1600); assert(!gas());
         for (uint64_t t = 1650; t < 600000; t += 50) check_at(t);
-        assert(!thread_comm_get_abort() && !board_abort_latch_is_set()); return 0;
+        /* Only the mark of a confirmed launch holds the Abort back. */
+        assert(thread_comm_get_abort() == (CASE("launch_refused") && before != 0)); return 0;
     }
     if (CASE("quiet")) {
         for (uint64_t t = 1600; t < 600000; t += 50) check_at(t);
@@ -319,7 +322,7 @@ class LinkLossTests(unittest.TestCase):
                    if isinstance(n, ast.Constant) and isinstance(n.value, str)]
         tx = next(s for s in strings if 'typedef unsigned UINT;' in s)
         code = next(s for s in strings if 'PRODUCTION' in s and 'int main(void)' in s)
-        code = code[:code.index('int main(void)')].replace('PRODUCTION', owner)
+        code = code[:code.index('int main(void)')].replace('PRODUCTION', owner + '\n' + (ROOT / 'Core/Src/launch_link.c').read_text())
         parts = ''.join(f'#define {name}_GPIO_Port (&ports[{i}])\n#define {name}_Pin 1U\n'
                         for i, name in enumerate(PINS))
         parts += '\n'.join(re.findall(r'#define SAFETY_(?:LINK_ABORT|INITIAL_HEARTBEAT)_MS .*', safety)) + '\n'
@@ -332,10 +335,11 @@ class LinkLossTests(unittest.TestCase):
         p = pathlib.Path(cls.tmp.name)
         (p / 'tx_api.h').write_text(tx)
         (p / 'test.c').write_text('#include <stdlib.h>\n#include <stdbool.h>\n' + code +
-                                  HARNESS.replace('PRODUCTION_PARTS', parts, 1))
+                                  HARNESS.replace('PRODUCTION_PARTS', parts, 1).replace('VALVE_BOARD', (ROOT / 'tests/fixtures/launch_exchange/valve_board.inc').read_text()))
         cls.exe = p / 'test'
         subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
-                        '-I' + str(p), '-I' + str(ROOT / 'Core/Inc'), str(p / 'test.c'), '-o', str(cls.exe)], check=True)
+                        '-I' + str(p), '-I' + str(ROOT / 'Core/Inc'), str(p / 'test.c'),
+                        str(ROOT / 'Core/Src/launch_exchange.c'), '-o', str(cls.exe)], check=True)
 
     def run_case(self, scenario, state, port):
         with self.subTest(scenario=scenario, state=state, output=PINS[port] if port >= 0 else 'none'):
@@ -357,7 +361,7 @@ class LinkLossTests(unittest.TestCase):
         # Quick disconnect and stepper holding outputs do not count.
         self.each('quiet', states=(0, 1), ports=(-1, 3, 4))
 
-    def test_a_latch_without_an_accepted_launch_keeps_the_close(self):
+    def test_without_a_running_launch_the_close_works_and_only_the_mark_stops_the_abort(self):
         self.each('launch_latched', 'launch_refused')
 
     def test_no_open_before_the_station_was_heard(self):

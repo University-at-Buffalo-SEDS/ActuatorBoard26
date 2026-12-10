@@ -21,7 +21,9 @@ class IdleHeartbeatPolicyTests(unittest.TestCase):
         code = r'''
 #include <assert.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include "safety_diagnostics.h"
+#include "launch_exchange.h"
 volatile safety_abort_diagnostic_t g_safety_first_abort;
 static uint64_t now_ms, heartbeat, safety_heartbeat_missing_since_ms;
 static uint32_t aborted, calls, state, safety_heartbeat_timeout_count;
@@ -53,6 +55,7 @@ static uint32_t thread_comm_get_abort(void) { return aborted; }
 /* This isolated state-table has no accepted Launch object. Actual receipt
  * invalidation is exercised by the linked real thread_comm owner tests. */
 static void launch_revoke_locked(void) {}
+static uint8_t g_abort_cause, g_launch_end_cause;
 static void board_abort_latch_set(void) { aborted=1; }
 typedef unsigned TX_MUTEX;
 #define TX_SUCCESS 0U
@@ -83,8 +86,9 @@ static void reset(void) {
 int main(void) {
     for (state=0; state<=255; state++) {
         reset();
-        unsigned shared_allowed=state>ACTUATOR_FLIGHT_STATE_STARTUP && state<ACTUATOR_FLIGHT_STATE_LAUNCH;
-        unsigned heartbeat_allowed=state>ACTUATOR_FLIGHT_STATE_IDLE && state<ACTUATOR_FLIGHT_STATE_LAUNCH;
+        /* Only a confirmed launch switches them off, never the flight state. */
+        unsigned shared_allowed=state>ACTUATOR_FLIGHT_STATE_STARTUP;
+        unsigned heartbeat_allowed=state>ACTUATOR_FLIGHT_STATE_IDLE;
         assert(thread_comm_abort_allowed()==shared_allowed);
         safety_check_heartbeat();
         assert(aborted==heartbeat_allowed && calls==0);
@@ -100,15 +104,16 @@ int main(void) {
         safety_process_adc_sample(&sample);
         assert(safety_adc_mismatch_count==shared_allowed);
         assert(safety_adc_latched_mismatch_mask==(shared_allowed ? 7U : 0U));
+        reset(); retained_launch=1; assert(!thread_comm_abort_allowed());
+        safety_check_heartbeat(); safety_process_adc_sample(&sample); assert(!aborted && !safety_adc_mismatch_count);
+        reset();
         /* No state transition may clear an independently retained abort. */
         aborted=1; safety_check_heartbeat(); assert(aborted==1);
         assert(g_safety_first_abort.reason==0);
     }
-    /* A scripted state change after the first read must not relabel an
-     * abort selected in PreFill as a Launch-state abort. This is a snapshot
-     * consistency regression, not evidence of a field race. */
+    /* A state that became Idle after the first read: the atomic claim decides. */
     state=ACTUATOR_FLIGHT_STATE_FILL; reset(); change_after_snapshot=1;
-    state_after_snapshot=ACTUATOR_FLIGHT_STATE_LAUNCH;
+    state_after_snapshot=ACTUATOR_FLIGHT_STATE_IDLE;
     safety_check_heartbeat();
     assert(!aborted && !calls && g_safety_first_abort.reason==0);
     /* Snapshot diagnostic is not permission to bypass the atomic launch guard. */

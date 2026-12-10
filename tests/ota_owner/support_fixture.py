@@ -162,6 +162,7 @@ uint8_t board_abort_latch_prepare_recovery(void){abort_latch=1;return 1;}
 uint8_t board_abort_latch_is_set(void){return abort_latch;}
 void board_launch_latch_set(void){launch_latch=1;}
 uint8_t board_launch_latch_set_verified(void){launch_latch=1;return 1;}
+uint8_t board_launch_latch_clear(void){launch_latch=0;return 1;}
 uint8_t board_launch_latch_is_set(void){return launch_latch;}
 uint8_t board_launch_latch_was_verified(void){return launch_latch;}
 uint8_t board_abort_latch_clear_for_recovery(void){abort_latch=launch_latch=0;return 1;}
@@ -269,7 +270,7 @@ int main(int argc,char**argv){
 #endif
  if(!strcmp(argv[1],"old_stop"))stop_source=499;
  if(!strcmp(argv[1],"fstate_busy"))fstate_busy_case=true;
- if(!strcmp(argv[1],"launch")){assert(thread_comm_set_flight_state(7)==TX_SUCCESS);assert(board_launch_latch_was_verified());}
+ if(!strcmp(argv[1],"launch")){assert(board_launch_latch_set_verified()&&thread_comm_set_flight_state(7)==TX_SUCCESS);}
 #ifdef AB
  if(!strcmp(argv[1],"irq"))inject_timer_irq=true;
 #endif
@@ -394,6 +395,9 @@ solenoid_t n2_solenoid={.en_port=&io,.en_pin=2,.fault_port=&fault_io,.fault_pin=
 solenoid_t n20_solenoid={.en_port=&io,.en_pin=8,.fault_port=&fault_io,.fault_pin=1};
 igniter_t igniter={.en_port=&io,.en_pin=1,.fault_port=&fault_io,.fault_pin=1};
 static ULONG g_launch_sequence_igniter_start_ticks,g_launch_sequence_igniter_stop_ticks,g_launch_sequence_holdoff_start_ticks;
+static thread_comm_launch_owner_t g_launch_owner;
+static int launch_link_igniter_on_locked(uint64_t stamp){(void)stamp;return 1;}
+static void launch_link_by_hand_locked(bool on){(void)on;}
 '''
             effects+='\n'.join(function(main,n)for n in ['ms_to_ticks','igniter_on','igniter_off','apply_automatic_valve','apply_manual_valve_locked','service_launch_sequence_locked'])+'\n'
         extra=[source/'Core/Src/fill_motion.c',source/'Core/Src/fill_motion_status.c']

@@ -39,6 +39,7 @@ extern int telemetry_router_leave(void);
 #include <string.h>
 #include "stm32g4xx_hal_gpio.h"
 #include "thread_comm.h"
+#include "launch_network.h"
 #include "board_recovery_transport.h"
 #include "board_abort_latch.h"
 #include "fill_settings.h"
@@ -232,33 +233,13 @@ static bool telemetry_unix_ms_to_utc(uint64_t unix_ms, int32_t *year, uint8_t *m
   }
 }
 
-/* Called only by the existing router handler owner; no second router lock.
- * Pair quantization is bounded to one ThreadX tick. Accepted owners never
- * consult this clock again and exact duplicates keep their first deadline. */
-static uint32_t launch_monotonic_tick(void){return (uint32_t)tx_time_get();}
-/* SEDSnet translates the stamp's age across network time steps; the deadline
- * then runs on the local tick. A stamp without a translatable age (a newer
- * epoch this board has not adopted yet) is not admitted now: the reliable
- * retransmit arrives after the board re-anchored, within one exchange. */
-static UINT admit_timed_launch(const SedsPacketView*p) {
- const uint64_t stamp=board_stamp_of(p);int64_t age=0;const uint32_t before=launch_monotonic_tick();
- /* No translatable age yet (a newer epoch not adopted): retried, not refused. */
- if(!g_router.r||!board_recovery_stamp_age(g_router.r,stamp,&age))return TX_QUEUE_ERROR;
- const uint32_t after=launch_monotonic_tick();
- if((uint32_t)(after-before)>1U)return TX_QUEUE_ERROR;
- const uint64_t ms=board_stamp_ms(stamp);
- if(age<0?(uint64_t)(-age)>=ms:(uint64_t)age>UINT64_MAX-ms)return TX_QUEUE_ERROR;
- const uint64_t observed=age<0?ms-(uint64_t)(-age):ms+(uint64_t)age;
- return thread_comm_admit_network_launch_original_at((thread_comm_msg_t){.cmd=CMD_IGNITER_SEQUENCE,.timestamp_ms=stamp},p->sender,(uint32_t)p->sender_len,observed,before,launch_monotonic_tick);
-}
-
 SedsResult Valve_Command_handler(const SedsPacketView *pkt, void *user)
 {
-  /* An exact already committed original needs no new storage read/admission.
-   * Refused/uncertain queue attempts never appear in this owner receipt. */
+  /* The igniter sequence starts only through the exchange with the Valve Board
+   * (launch_link.c), never from this command alone. */
   if(pkt&&pkt->payload&&pkt->payload_len==1U&&pkt->payload[0]==CMD_IGNITER_SEQUENCE){
-    if(pkt->sender_len>THREAD_COMM_LAUNCH_SENDER_MAX||(!pkt->sender&&pkt->sender_len))return SEDS_BAD_ARG;
-    if(thread_comm_launch_original_accepted(board_stamp_of(pkt),pkt->sender,(uint32_t)pkt->sender_len))return SEDS_OK;
+    BOARD_REFUSAL_NOTE_PACKET(pkt, BOARD_REFUSAL_INTERLOCK);
+    return SEDS_PERMISSION_DENIED;
   }
 
   /* Publish storage-validated cutoff before state-lock admission; no NVM
@@ -320,23 +301,8 @@ SedsResult Valve_Command_handler(const SedsPacketView *pkt, void *user)
   /* A full command queue must not block the telemetry worker indefinitely.
    * Blocking here prevents CAN draining, discovery, time sync, and all future
    * commands, which presents as the board becoming unresponsive over time. */
-  const uint32_t launch_refusals = thread_comm_launch_refusal_count();
-  const UINT admitted=cmd_u8==CMD_IGNITER_SEQUENCE ? admit_timed_launch(pkt) :
-      thread_comm_admit_network(msg,msg.timestamp_ms);
+  const UINT admitted=thread_comm_admit_network(msg,msg.timestamp_ms);
   if (admitted==THREAD_COMM_STALE_TIMESTAMP) return SEDS_OK;
-  if (admitted != TX_SUCCESS && cmd_u8 == CMD_IGNITER_SEQUENCE &&
-      thread_comm_launch_refusal_count() != launch_refusals)
-  {
-    /* Tell the station why Launch was not taken. A stale stamp never becomes
-     * fresh again: refuse it for good (control_endpoint counts and
-     * acknowledges it) so the retransmits stop; a transient refusal (busy
-     * owner, inhibit write) keeps the receipt withheld for a retry. */
-    const uint8_t reason = thread_comm_launch_last_refusal();
-    if (reason != BOARD_REFUSAL_NONE) BOARD_REFUSAL_NOTE_PACKET(pkt, reason);
-    if (reason == BOARD_REFUSAL_STALE || reason == BOARD_REFUSAL_BELOW_FLOOR) return SEDS_PERMISSION_DENIED;
-    g_command_queue_drop_count++;
-    return SEDS_ERR;
-  }
   if (admitted != TX_SUCCESS)
   {
     g_command_queue_drop_count++;
@@ -529,6 +495,10 @@ static SedsResult control_packet_handler(const SedsPacketView *packet, void *use
     return fill_settings_handle(g_router.r,packet);
   if (packet != NULL && packet->ty == SEDS_DT_HEARTBEAT)
     return Heartbeat_handler(packet, user);
+  if (packet != NULL && packet->ty == SEDS_DT_LAUNCH_EXCHANGE) {
+    launch_network_handle(packet);
+    return SEDS_OK;
+  }
   if (packet != NULL && packet->ty != SEDS_DT_ACTUATOR_COMMAND) return SEDS_OK;
   return Valve_Command_handler(packet, user);
 }

@@ -19,7 +19,7 @@ import unittest
 from native_sdk import configured_dependency_source, prepare_native_sdk
 
 ROOT = Path(__file__).resolve().parents[1]
-HANDLERS = ('launch_monotonic_tick', 'admit_timed_launch', 'Valve_Command_handler',
+HANDLERS = ('Valve_Command_handler',
             'Abort_handler', 'Flight_State_handler', 'flight_state_cache_apply_network_update',
             'Board_Recovery_handler', 'control_packet_handler', 'control_endpoint',
             'flight_state_endpoint')
@@ -90,8 +90,7 @@ class ReliableRefusalAckTests(unittest.TestCase):
     def test_malformed_fill_request_is_acknowledged_not_answered(self): self.case('fill_malformed')
     def test_unknown_automatic_command_is_acknowledged_not_admitted(self): self.case('command_malformed')
     def test_full_command_queue_is_still_retried(self): self.case('command_queue_full')
-    def test_stale_launch_is_acknowledged_with_its_reason(self): self.case('launch_stale')
-    def test_busy_launch_reports_its_reason_and_is_retried(self): self.case('launch_busy_transient')
+    def test_igniter_sequence_command_is_acknowledged_with_its_reason(self): self.case('launch_command')
     def test_foreign_recovery_request_is_acknowledged(self): self.case('recovery_foreign')
     def test_malformed_recovery_request_is_acknowledged(self): self.case('recovery_malformed')
     def test_station_abort_fan_out_is_acknowledged_once(self): self.case('abort')

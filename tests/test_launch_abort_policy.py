@@ -34,9 +34,9 @@ class LaunchAbortPolicyTests(unittest.TestCase):
         command_receiver = function((ROOT / 'Core/Src/telemetry.c').read_text(), 'Valve_Command_handler')
         clock_adapter = ("unsigned long tx_time_get(void){return 0;}\n"
                          "/* SEDSnet age fixture: network time 1234 in epoch 0. */\n"
-                         "static uint8_t board_recovery_stamp_age(void*r,uint64_t s,int64_t*age){(void)r;if(board_stamp_epoch(s))return 0;*age=(int64_t)1234-(int64_t)board_stamp_ms(s);return 1;}\n"
+                         "__attribute__((unused)) static uint8_t board_recovery_stamp_age(void*r,uint64_t s,int64_t*age){(void)r;if(board_stamp_epoch(s))return 0;*age=(int64_t)1234-(int64_t)board_stamp_ms(s);return 1;}\n"
                          "#define FSTATE_RX() ((void)0)\n#define FSTATE_OUT(pkt, result, reason) (result)\n")
-        timed_helpers = function((ROOT / 'Core/Src/telemetry.c').read_text(), 'launch_monotonic_tick')+'\n'+function((ROOT / 'Core/Src/telemetry.c').read_text(), 'admit_timed_launch')+'\n'
+        timed_helpers = '' if ab else function((ROOT / 'Core/Src/telemetry.c').read_text(), 'launch_monotonic_tick')+'\n'+function((ROOT / 'Core/Src/telemetry.c').read_text(), 'admit_timed_launch')+'\n'
 
         managed_receiver = function((ROOT / 'Core/Src/telemetry.c').read_text(), 'Flight_State_handler')
         control_source=(ROOT/'Core/Src'/('main_task.c' if ab else 'main_thread.c')).read_text()
@@ -131,22 +131,24 @@ static void reboot_cpu(void){
  g_thread_comm_initialized=0;TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==TX_SUCCESS);g_link_hold=0U;
 }
 static void try_automatic_effect(void){if(thread_comm_request_automatic_abort(AUTO_ARG))claimed_effects++;}
-static void launch_before_claim(void){assert(thread_comm_set_flight_state(STATE_LAUNCH)==TX_SUCCESS);}
+/* As after a confirmed launch. */
+static void launched(void){board_launch_latch_set();assert(thread_comm_set_flight_state(STATE_LAUNCH)==TX_SUCCESS);}
+static void launch_before_claim(void){launched();}
 static UINT launch_request(void){LAUNCH_REQUEST}
 int main(void){
  for(unsigned phase=0;phase<256;phase++){
   reset_power();assert(thread_comm_set_flight_state((uint8_t)phase)==TX_SUCCESS);
-  const unsigned allowed=phase>STATE_STARTUP&&phase<STATE_LAUNCH;
+  const unsigned allowed=phase>STATE_STARTUP; /* The flight state alone switches nothing off. */
   try_automatic_effect();assert(claimed_effects==allowed);assert(thread_comm_get_abort()==allowed);
  }
- reset_power();assert(thread_comm_set_flight_state(STATE_LAUNCH)==TX_SUCCESS);
+ reset_power();launched();
  for(unsigned i=0;i<4;i++){
   assert(thread_comm_set_flight_state(i%2?STATE_ARMED:STATE_IDLE)==TX_SUCCESS);
   try_automatic_effect();assert(!claimed_effects&&!thread_comm_get_abort());
   reboot_cpu();assert(board_launch_latch_is_set());
  }
  /* A managed global Aborted value has no manual emergency provenance. */
- reset_power();assert(thread_comm_set_flight_state(STATE_LAUNCH)==TX_SUCCESS);
+ reset_power();launched();
  uint8_t managed_state=STATE_ABORTED;
  SedsPacketView managed_pkt={.ty=SEDS_DT_FLIGHT_STATE,.payload=&managed_state,.payload_len=1};
  managed_pkt.ty=SEDS_DT_ABORT;assert(Flight_State_handler(&managed_pkt,0)==SEDS_OK);
@@ -184,7 +186,7 @@ int main(void){
  pkt=(SedsPacketView){.ty=SEDS_DT_ACTUATOR_COMMAND,.payload=marked,.payload_len=1,.timestamp=1234};
  assert(Valve_Command_handler(&pkt,0)==SEDS_OK);
  thread_comm_msg_t received;assert(thread_comm_receive(&received,TX_NO_WAIT)==TX_SUCCESS);CHECK_RECEIVED
- assert(thread_comm_set_flight_state(STATE_LAUNCH)==TX_SUCCESS);
+ launched();
  assert(Valve_Command_handler(&pkt,0)==SEDS_OK);
  assert(thread_comm_receive(&received,TX_NO_WAIT)!=TX_SUCCESS); /* stale auto no effect */
  marked[0]=AUTO_CMD;assert(Valve_Command_handler(&pkt,0)==SEDS_OK);
@@ -198,7 +200,7 @@ int main(void){
  reset_power();assert(thread_comm_set_flight_state(STATE_ARMED)==TX_SUCCESS);
  marked[0]=AUTO_CMD|THREAD_COMM_AUTOMATIC_TAG;assert(Valve_Command_handler(&pkt,0)==SEDS_OK);
  assert(thread_comm_receive(&received,TX_NO_WAIT)==TX_SUCCESS);
- assert(thread_comm_set_flight_state(STATE_LAUNCH)==TX_SUCCESS);
+ launched();
  physical_calls=0;assert(!thread_comm_apply_automatic(received,apply_automatic_valve));assert(!physical_calls);
  /* Same retained tag applies before launch; real callback only runs locked. */
  reset_power();assert(thread_comm_set_flight_state(STATE_ARMED)==TX_SUCCESS);
@@ -216,7 +218,7 @@ int main(void){
   if(supported){
    assert(thread_comm_receive(&received,TX_NO_WAIT)==TX_SUCCESS);
    physical_calls=0;assert(thread_comm_apply_automatic(received,apply_automatic_valve)&&physical_calls);
-   assert(thread_comm_set_flight_state(STATE_LAUNCH)==TX_SUCCESS);
+   launched();
    physical_calls=0;assert(Valve_Command_handler(&pkt,0)==SEDS_OK);
    assert(thread_comm_receive(&received,TX_NO_WAIT)!=TX_SUCCESS&&!physical_calls);
   }
@@ -234,7 +236,7 @@ int main(void){
  assert(launch_request()!=TX_SUCCESS&&board_launch_latch_is_set());
  try_automatic_effect();assert(!claimed_effects&&!thread_comm_get_abort());
 
- /* Overpressure (VB 850/950 command or GS): Abort before Launch, Startup included. */
+ /* Overpressure (VB 850/950 command or GS): Abort in every state without a confirmed launch. */
  const uint8_t over_cmd[1]={CMD_OVERPRESSURE_ABORT|THREAD_COMM_AUTOMATIC_TAG};
  const uint8_t over_report[]="SEDS_AUTO_ABORT_V1:tank overpressure";
  const uint8_t generic_report[]="SEDS_AUTO_ABORT_V1:heartbeat timeout";
@@ -243,7 +245,7 @@ int main(void){
   SedsPacketView op=wire?(SedsPacketView){.ty=SEDS_DT_ABORT,.payload=over_report,.payload_len=sizeof over_report-1,.timestamp=1234}
                         :(SedsPacketView){.ty=SEDS_DT_ACTUATOR_COMMAND,.payload=over_cmd,.payload_len=1,.timestamp=1234};
   assert((wire?Abort_handler(&op,0):Valve_Command_handler(&op,0))==SEDS_OK);
-  assert(thread_comm_get_abort()==(phase<ACTUATOR_FLIGHT_STATE_LAUNCH));
+  assert(thread_comm_get_abort());
   thread_comm_msg_t none;assert(thread_comm_receive(&none,TX_NO_WAIT)!=TX_SUCCESS);
  }
  /* Other automatic reports keep the Startup exclusion. */

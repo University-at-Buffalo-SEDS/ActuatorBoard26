@@ -187,17 +187,16 @@ sequenceDiagram
   16 overpressure abort.
 - Bit 0x80 tags an automatic command, accepted only for 9, 10, 12, 13 and 16
   (`telemetry.c:288-297`). The VB sends 12 | 0x80, 13 | 0x80 and 16 | 0x80 on
-  an overpressure relief trip, and 14 at Launch acceptance.
+  an overpressure relief trip. 14 alone is refused as interlock.
 - Refusals: a stale command, an abort, an unready store or an out-of-date
   timestamp is refused with a reason code. Of the automatic commands only an open
   refused by the link-loss hold is reported. The latest refusal is published in
   `BOARD_HEALTH` words 16–18 within 200 ms (`main_task.c:412-428`,
   `board_health.c:31-55`).
-- Igniter Launch sequence: the igniter turns on at a deadline fixed when the
-  Launch is accepted. That deadline is receipt + `THREAD_COMM_LAUNCH_EFFECT_DELAY_MS`
-  = 4250 ms, or the stored accepted-launch deadline (`thread_comm.h:31`,
-  `main_task.c:326-332`, `thread_comm.c:131-134`). The igniter stays on for
-  10 000 ms, followed by a 1500 ms restart holdoff (`main_task.c:48-52,334-369`).
+- Igniter Launch sequence: starts only through `LAUNCH_EXCHANGE` with the Valve Board
+  (`safety-abort-reporting.md`). The igniter turns on at the time the Valve Board gave,
+  5 s after the press, if its CONFIRM arrived before (`launch_link.c`). It stays on for
+  10 000 ms, followed by a 1500 ms restart holdoff (`main_task.c`).
 - Plumbing (QD) retract, two drives (`fill_settings` mode; no saved record
   means the factory stepper default):
   - **Auxiliary** (how the QD retracts on the vehicle): holds

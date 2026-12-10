@@ -1,6 +1,6 @@
-"""Once the board has an ABORT, an igniter command from before it never starts or continues.
+"""Once the board has an ABORT, a Launch from before it never starts or continues.
 
-Production packet handlers, state owner and igniter sequence; the SDK, time and backup
+Production packet handlers, launch exchange, state owner and igniter sequence; the SDK, time and backup
 registers are host stubs. A recovery installs its cutoff as the recovery transport does."""
 import ast
 import pathlib
@@ -48,6 +48,7 @@ static ULONG ms_to_ticks(uint32_t ms) { return ms; }
 
 MAIN = r"""
 #define T UINT64_C(1794183589988)
+#define BASE 30000U /* The board has run since before the press. */
 #define IS(name) (!strcmp(argv[1], name))
 static uint16_t epoch = 3;
 static void control(void) {
@@ -57,19 +58,24 @@ static void control(void) {
     }
     drain(); service_launch_sequence();
 }
-/* As the Valve Board sends it: stamped with the Launch press. */
+/* The Valve Board's exchange for the Launch of this press; the command without it starts nothing. */
+#define PASS() control()
+VALVE_BOARD
 static void igniter_command(uint64_t at, uint64_t stamp) {
     static const uint8_t cmd = CMD_IGNITER_SEQUENCE;
     const SedsPacketView p = {.ty = SEDS_DT_ACTUATOR_COMMAND, .sender = "VB", .sender_len = 2, .payload = &cmd,
                               .payload_len = 1, .timestamp = stamp, .time_epoch = epoch};
-    station_ms = at; (void)Valve_Command_handler(&p, 0); control();
+    station_ms = at; assert(Valve_Command_handler(&p, 0) != SEDS_OK); control();
+    int64_t age; assert(board_recovery_stamp_age(0, board_stamp_pack(epoch, stamp), &age));
+    if (age <= 5000) (void)exchange_launch(board_stamp_pack(epoch, stamp), age, (uint32_t)now_ms);
+    lx_message_t out; assert(launch_link_service((uint32_t)now_ms, &out)); control();
 }
 static void abort_from(const char *text, size_t n, uint64_t stamp) {
     const SedsPacketView p = {.ty = SEDS_DT_ABORT, .sender = "GS", .sender_len = 2, .payload = (const uint8_t *)text,
                               .payload_len = n, .timestamp = stamp, .time_epoch = epoch};
     assert(Abort_handler(&p, 0) == SEDS_OK); control(); assert(thread_comm_get_abort() && !ports[0].ODR);
 }
-/* FLIGHT_STATE Launch starts nothing, but would switch the automatic aborts off. */
+/* FLIGHT_STATE Launch is refused in Abort. */
 static void late_state(uint64_t stamp) {
     assert(thread_comm_apply_network_flight_state(ACTUATOR_FLIGHT_STATE_LAUNCH, board_stamp_pack(epoch, stamp)) != TX_SUCCESS);
 }
@@ -96,13 +102,14 @@ int main(int argc, char **argv) {
     TX_BYTE_POOL pool = {0};
     assert(thread_comm_init(&pool) == 0);
     (void)read_outputs; (void)recovery_read_outputs;
-    board_recovery_bind_owner(read_outputs, prepare, finish);
+    board_recovery_bind_owner(recovery_read_outputs, prepare, finish);
+    launch_link_init(); assert(thread_comm_bind_launch_stop(launch_stop_locked) == 0);
     assert(thread_comm_set_flight_state((uint8_t)atoi(argv[2])) == 0);
-    now_ms = 1000;
-    const uint64_t pressed = T + 1000;
+    now_ms = BASE;
+    const uint64_t pressed = T + BASE;
     if (IS("plain")) { new_launch_works(); return 0; }
     if (!strncmp(argv[1], "running", 7) || IS("burning")) igniter_command(pressed, pressed);
-    for (const uint64_t at = IS("burning") ? 7000 : strncmp(argv[1], "near", 4) ? 2000 : 1005; now_ms < at; now_ms += 10) control();
+    for (const uint64_t at = BASE + (IS("burning") ? 6000 : strncmp(argv[1], "near", 4) ? 1000 : 5); now_ms < at; now_ms += 10) control();
     assert(ports[0].ODR == IS("burning"));
     static const char manual[] = "SEDS_MANUAL_ABORT_V1:K";
     if (IS("equal_stamp")) abort_from(manual, sizeof manual - 1, pressed);
@@ -130,7 +137,7 @@ class OldLaunchAfterAbortTests(unittest.TestCase):
                    if isinstance(n, ast.Constant) and isinstance(n.value, str)]
         tx = next(s for s in strings if 'typedef unsigned UINT;' in s)
         owner = next(s for s in strings if 'PRODUCTION' in s and 'int main(void)' in s)
-        owner = owner[:owner.index('int main(void)')].replace('PRODUCTION', read('thread_comm.c'))
+        owner = owner[:owner.index('int main(void)')].replace('PRODUCTION', read('thread_comm.c') + '\n' + read('launch_link.c'))
         pins = ''.join(f'#define {name}_GPIO_Port (&ports[{i}])\n#define {name}_Pin 1U\n'
                        for i, name in enumerate(test_link_loss.PINS))
         parts = [pins, 'static void start_launch_sequence(uint64_t s, uint32_t e);']
@@ -139,10 +146,10 @@ class OldLaunchAfterAbortTests(unittest.TestCase):
         parts += [STUBS, *re.findall(r'#define LAUNCH_SEQUENCE_\w+ +\w+', main),
                   next(line for line in main.splitlines() if line.endswith('LaunchStart;')),
                   function(read('board_recovery_transport.c'), 'board_recovery_stamp_age')]
-        parts += [function(telemetry, n) for n in ('launch_monotonic_tick', 'admit_timed_launch',
-                                                   'Valve_Command_handler', 'Abort_handler')]
+        parts += [function(telemetry, n) for n in ('Valve_Command_handler', 'Abort_handler')]
         parts += [function(main, n) for n in ('start_launch_sequence_locked', 'start_launch_sequence',
-                                              'service_launch_sequence_locked', 'service_launch_sequence')]
+                                              'service_launch_sequence_locked', 'service_launch_sequence',
+                                              'launch_stop_locked')]
         harness = test_link_loss.HARNESS
         drain = harness[harness.index('static void drain(void)'):]
         drain = drain[:drain.index('\n}\n') + 3]
@@ -157,10 +164,12 @@ class OldLaunchAfterAbortTests(unittest.TestCase):
         p = pathlib.Path(cls.tmp.name)
         (p / 'tx_api.h').write_text(tx)
         (p / 'test.c').write_text('#include <stdlib.h>\n#include <stdbool.h>\n' + owner + harness +
-                                  '\n'.join(parts) + '\n' + drain + MAIN)
+                                  '\n'.join(parts) + '\n' + drain +
+                                  MAIN.replace('VALVE_BOARD', (ROOT / 'tests/fixtures/launch_exchange/valve_board.inc').read_text()))
         cls.exe = p / 'test'
         subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused', '-fsanitize=address,undefined',
-                        '-I' + str(p), '-I' + str(ROOT / 'Core/Inc'), str(p / 'test.c'), '-o', str(cls.exe)], check=True)
+                        '-I' + str(p), '-I' + str(ROOT / 'Core/Inc'), str(p / 'test.c'),
+                        str(ROOT / 'Core/Src/launch_exchange.c'), '-o', str(cls.exe)], check=True)
 
     def each(self, *scenarios):
         for scenario in scenarios:
