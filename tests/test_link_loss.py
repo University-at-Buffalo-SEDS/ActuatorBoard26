@@ -108,6 +108,8 @@ int main(int argc, char **argv) {
     assert(thread_comm_set_flight_state(state) == 0);
     if (CASE("never_heard")) { /* Held from boot; a first link settles like a returning one. */
         refused(opens[port], T + 1);
+        /* Other commands are not held, so their refusals keep their own reason. */
+        assert(thread_comm_refusal_reason(T + 1, thread_comm_manual_epoch()) == BOARD_REFUSAL_NONE);
         ports[port].ODR = 1; queue(closes[port], 1); drain(); assert(!gas());
         for (uint64_t t = 50; t < 600000 && state <= 1; t += 50) check_at(t);
         assert(!thread_comm_get_abort() && !thread_comm_take_link_close_report());

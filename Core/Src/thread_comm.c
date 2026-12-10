@@ -492,7 +492,6 @@ static uint8_t refusal_reason_locked(uint64_t timestamp_ms,uint32_t epoch)
         return persistent_store_bootstrap_pending() ? BOARD_REFUSAL_NOT_COMMISSIONED : BOARD_REFUSAL_STORE_NOT_READY;
     if (g_fill_configuration_pending) return BOARD_REFUSAL_BUSY;
     if (timestamp_ms != 0U && !network_timestamp_allowed_locked(timestamp_ms)) return BOARD_REFUSAL_BELOW_FLOOR;
-    if (epoch != 0U && link_hold_refuses_locked(timestamp_ms)) return BOARD_REFUSAL_STALE;
     return BOARD_REFUSAL_NONE;
 }
 uint8_t thread_comm_refusal_reason(uint64_t timestamp_ms,uint32_t epoch)

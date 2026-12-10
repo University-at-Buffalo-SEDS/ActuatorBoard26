@@ -464,7 +464,11 @@ static void handle_command(thread_comm_msg_t cmd,uint32_t command_epoch)
         else if(cmd.cmd==CMD_NITROGEN_OPEN||cmd.cmd==CMD_NITROGEN_CLOSE)(void)publish_umbilical_status(CMD_NITROGEN_OPEN,g_nitrogen_open);
         else (void)publish_umbilical_status(CMD_NITROUS_OPEN,g_nitrous_open);
         publish_expected_outputs();
-      }else board_refusal_note(cmd.cmd,thread_comm_refusal_reason(cmd.timestamp_ms,command_epoch));
+      }else{
+        /* Only opens are held after a link loss; that is the one cause the owner does not name. */
+        const uint8_t reason=thread_comm_refusal_reason(cmd.timestamp_ms,command_epoch);
+        board_refusal_note(cmd.cmd,reason==BOARD_REFUSAL_NONE&&opens?BOARD_REFUSAL_STALE:reason);
+      }
       return;
     }
     switch(cmd.cmd){
