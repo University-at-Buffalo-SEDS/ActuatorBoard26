@@ -58,6 +58,9 @@ Messages repeat every 100 ms with fresh times.
   from the Valve Board's "igniter in x ms", so the boards need no equal clocks.
 - Taking the CONFIRM sets the launch latch. A cancel before the igniter time removes
   it again, and every automatic Abort works.
+- The latch carries the Launch stamp (backup registers 24 and 25). After a restart of
+  this board a CANCEL for that stamp still removes it, unless Pilot has opened. If the
+  Valve Board restarted as well, the latch stays until `Reset all boards`.
 - Refused: a Launch older than 5 s, pressed before this board's start, not newer than
   one that is over, or in Abort.
 - Any stop on this board (Abort, igniter off by hand) ends the Launch and is sent to

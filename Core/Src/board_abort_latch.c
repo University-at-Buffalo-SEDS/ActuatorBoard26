@@ -6,7 +6,7 @@
  * Ordinary RAM and the bootloader do not own these registers. No flash writes,
  * allocator calls, RTC oscillator or RTOS services are required. */
 #define ABORT_MAGIC UINT32_C(0x41425254)
-/* Launch inhibition owns backup registers 28/29; abort owns 30/31. */
+/* Launch inhibition owns backup registers 28/29, with the stamp of its launch in 24/25; abort owns 30/31. */
 static uint8_t launch_latched;
 static uint8_t launch_verified;
 static uint8_t latched;
@@ -96,6 +96,18 @@ uint8_t board_launch_latch_set_verified(void)
     launch_verified = 1U;
     return 1U;
 }
+/* Written before the mark, so a mark never carries the stamp of another launch. */
+void board_launch_latch_note(uint64_t stamp)
+{
+    if (!enable_backup_writes()) return;
+    TAMP->BKP24R = (uint32_t)stamp;
+    TAMP->BKP25R = (uint32_t)(stamp >> 32);
+    __DSB();
+}
+uint64_t board_launch_latch_stamp(void)
+{
+    return launch_latched && backup_ready ? (uint64_t)TAMP->BKP25R << 32 | TAMP->BKP24R : 0U;
+}
 /* Compatibility helper; physical admissions use the checked API. */
 void board_launch_latch_set(void)
 {
@@ -118,6 +130,8 @@ uint8_t board_launch_latch_clear(void)
     if (!enable_backup_writes()) return 0U;
     TAMP->BKP28R = 0U;
     TAMP->BKP29R = 0U;
+    TAMP->BKP24R = 0U;
+    TAMP->BKP25R = 0U;
     __DSB();
     return TAMP->BKP28R == 0U && TAMP->BKP29R == 0U;
 }
@@ -131,6 +145,8 @@ uint8_t board_abort_latch_clear_for_recovery(void)
     TAMP->BKP29R = 0U;
     TAMP->BKP30R = 0U;
     TAMP->BKP31R = 0U;
+    TAMP->BKP24R = 0U;
+    TAMP->BKP25R = 0U;
     __DSB();
     if (TAMP->BKP28R != 0U || TAMP->BKP29R != 0U ||
         TAMP->BKP30R != 0U || TAMP->BKP31R != 0U) return 0U;

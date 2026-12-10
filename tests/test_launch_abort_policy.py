@@ -75,7 +75,7 @@ bool persistent_store_commit_absent_floor(const uint8_t value[16]){(void)value;r
 #define __DSB() ((void)0)
 static struct {uint32_t APB1ENR1;} rcc;
 static struct {uint32_t CR1;} pwr;
-static struct {uint32_t BKP28R,BKP29R,BKP30R,BKP31R;} tamp;
+static struct {uint32_t BKP24R,BKP25R,BKP28R,BKP29R,BKP30R,BKP31R;} tamp;
 #define RCC (&rcc)
 #define PWR (&pwr)
 #define TAMP (&tamp)
@@ -168,6 +168,13 @@ int main(void){
  const uint8_t manual[]="operator abort";pkt.payload=manual;pkt.payload_len=sizeof manual-1;
  assert(Abort_handler(&pkt,0)==SEDS_OK&&thread_comm_get_abort());
  reboot_cpu();assert(board_abort_latch_is_set()&&board_launch_latch_is_set());
+ /* After a restart only a cancel for the launch of the mark removes it, and the aborts are on again. */
+ reset_power();board_launch_latch_note(77);launched();reboot_cpu();assert(thread_comm_set_flight_state(STATE_ARMED)==TX_SUCCESS);
+ thread_comm_launch_drop_locked(78);thread_comm_launch_drop_locked(0);assert(board_launch_latch_is_set());try_automatic_effect();assert(!claimed_effects);
+ thread_comm_launch_drop_locked(77);assert(!board_launch_latch_is_set()&&!tamp.BKP28R&&!tamp.BKP24R);
+ reboot_cpu();assert(!board_launch_latch_is_set()&&thread_comm_set_flight_state(STATE_ARMED)==TX_SUCCESS);try_automatic_effect();assert(claimed_effects==1&&thread_comm_get_abort());
+ /* A mark without a known launch stays until the operator's reset. */
+ reset_power();launched();reboot_cpu();thread_comm_launch_drop_locked(0);thread_comm_launch_drop_locked(77);assert(board_launch_latch_is_set());
  /* Torn retained launch marker inhibits automatic abort just like full marker. */
  reset_power();tamp.BKP28R=1;reboot_cpu();assert(board_launch_latch_is_set());
  assert(thread_comm_set_flight_state(STATE_ARMED)==TX_SUCCESS);try_automatic_effect();assert(!claimed_effects);

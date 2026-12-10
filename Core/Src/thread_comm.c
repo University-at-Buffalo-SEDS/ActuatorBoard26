@@ -999,7 +999,10 @@ void thread_comm_launch_stage_locked(uint64_t stamp, uint32_t igniter_at)
     launch_accept_locked(stamp, 0, 0U, slot, g_launch_serial + 1U);
     g_accepted_launch.deadline = igniter_at;
     g_accepted_launch.deadline_valid = 1U;
-    if (!board_launch_latch_is_set()) g_launch_mark_owned = 1U;
+    if (!board_launch_latch_is_set()) {
+        g_launch_mark_owned = 1U;
+        board_launch_latch_note(stamp);
+    }
     if (!safety_launch_inhibit_locked()) thread_comm_launch_drop_locked(stamp); /* Tried again with the next CONFIRM. */
 }
 uint8_t thread_comm_launch_held_locked(uint64_t stamp)
@@ -1017,7 +1020,8 @@ void thread_comm_launch_drop_locked(uint64_t stamp)
         }
         launch_revoke_locked();
     }
-    if (g_launch_mark_owned) { /* Never the mark of an earlier launch. */
+    /* Never the mark of another launch. One from before a restart carries its stamp. */
+    if (g_launch_mark_owned || (stamp != 0U && board_launch_latch_stamp() == stamp)) {
         g_launch_mark_owned = 0U;
         if (!g_thread_comm_abort) g_safety_report_closing = 0U;
         g_launch_mark_clear_pending = !board_launch_latch_clear();

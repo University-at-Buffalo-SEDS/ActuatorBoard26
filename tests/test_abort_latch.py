@@ -22,7 +22,7 @@ typedef struct {uint32_t CR1;} PwrFake;
 static PwrFake pwr;
 static unsigned dbp_fail;
 static PwrFake *pwr_view(void){if(dbp_fail)pwr.CR1=0;return &pwr;}
-static struct {uint32_t BKP28R, BKP29R, BKP30R, BKP31R;} tamp;
+static struct {uint32_t BKP24R, BKP25R, BKP28R, BKP29R, BKP30R, BKP31R;} tamp;
 #define RCC (&rcc)
 #define PWR (pwr_view())
 #define TAMP (&tamp)
@@ -61,6 +61,14 @@ int main(void) {
     backup_ready=1;assert(board_abort_latch_clear_for_recovery());
     assert(!board_launch_latch_is_set()&&!board_abort_latch_is_set());
     assert(!tamp.BKP28R&&!tamp.BKP29R&&!tamp.BKP30R&&!tamp.BKP31R);
+    /* The mark keeps the stamp of its launch through a reset, and loses it when it is cleared. */
+    const uint64_t stamp=UINT64_C(0x0001019abcdef012);
+    board_launch_latch_note(stamp);assert(!board_launch_latch_stamp());
+    assert(board_launch_latch_set_verified());launch_latched=0;backup_ready=0;board_abort_latch_init();
+    assert(board_launch_latch_is_set()&&board_launch_latch_stamp()==stamp);
+    assert(board_launch_latch_clear()&&!board_launch_latch_stamp());
+    assert(board_launch_latch_set_verified()&&!board_launch_latch_stamp());
+    board_launch_latch_note(stamp);assert(board_abort_latch_clear_for_recovery()&&!board_launch_latch_stamp()&&!tamp.BKP24R&&!tamp.BKP25R);
     /* Backup access failure keeps the RAM launch inhibit, never an Abort
      * (no automatic Abort after Launch), at boot and at the launch write. */
     dbp_fail=1;board_abort_latch_init();
