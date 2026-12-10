@@ -18,9 +18,11 @@ command. From step 1 on, also when no drive was on, opening and igniter-on
 commands are refused (`BOARD_REFUSAL_STALE`)
 until heartbeats have arrived for 1 s, and afterwards unless the station stamped
 them after the newest of those heartbeats. That stops commands queued or
-retransmitted from before. Two heartbeats in a row with an older stamp (restarted
-station, clock set back) lower that limit; a single late one does not. Closes, igniter-off, Abort and the
-Aborted state always pass. Launch keeps its own freshness and deadline rules.
+retransmitted from before. Late heartbeats with an older stamp do not lower that
+limit. If only older ones arrive for 1.5 s (the station's clock was set back), the
+1 s starts again in the new time, so opens pass about 3 s after the change.
+Heartbeats and commands without a stamp do not count as new. Closes, igniter-off,
+Abort and the Aborted state always pass. Launch keeps its own freshness and deadline rules.
 
 The same hold applies from boot until heartbeats have arrived for 1 s, so nothing
 can be opened before the station is heard.

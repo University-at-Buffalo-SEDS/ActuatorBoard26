@@ -27,9 +27,8 @@ static uint8_t g_link_hold;
 static _Atomic uint8_t g_link_closed;
 static _Atomic uint8_t g_link_close_report;
 static uint64_t g_link_cutoff;
-static uint8_t g_link_older; /* The last heartbeat was stamped before the cutoff. */
-static uint64_t g_link_back_ms;
-static uint64_t g_link_last_ms;
+static uint64_t g_link_back_ms; /* Start of the settling time, 0 not heard since the loss. */
+static uint64_t g_link_last_ms; /* Last heartbeat stamped after the cutoff. */
 /* Published after validated storage access OUTSIDE this mutex. No flash IO in
  * queue/physical-owner admission. Never lowered by ordinary producers. Like
  * every network timestamp_ms here it is a packed (epoch, ms) stamp
@@ -248,29 +247,28 @@ uint8_t thread_comm_take_link_close_report(void)
 {
     return atomic_exchange_explicit(&g_link_close_report, 0U, memory_order_acq_rel);
 }
-/* From boot and after a loss, opening commands are held until heartbeats have
- * arrived for LINK_SETTLE_MS, so that an old queued heartbeat cannot set the
- * cutoff; then only commands stamped after the newest of those heartbeats pass.
- * Both stamps are the station's. Two heartbeats in a row stamped before the
- * cutoff (restarted station, clock set back) lower it, so a clock change cannot
- * lock the operator out; a single late one does not. */
+/* From boot and after a loss, opening commands are held until heartbeats with
+ * advancing stamps have arrived for LINK_SETTLE_MS, so that an old queued heartbeat
+ * cannot set the cutoff; then only commands stamped after the newest of them pass.
+ * A heartbeat stamped no later than the cutoff is a late one, or the second
+ * delivery of one packet (two endpoints), and changes nothing. Only when no newer
+ * one has come for LINK_CLOSE_MS (station clock set back) does the hold start again in
+ * the new time, so a clock change cannot lock the operator out. A heartbeat
+ * without a stamp says nothing about the age of a command and is ignored. */
 void thread_comm_note_link_heartbeat(uint64_t now_ms, uint64_t stamp)
 {
-    if (!g_thread_comm_initialized ||
+    if (stamp == 0ULL || stamp == UINT64_MAX || !g_thread_comm_initialized ||
         tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return;
-    if (stamp == UINT64_MAX) stamp = 0ULL;
-    if (g_link_hold) {
-        if (g_link_back_ms == 0ULL || now_ms - g_link_last_ms >= THREAD_COMM_LINK_CLOSE_MS) {
-            g_link_back_ms = now_ms;
-            g_link_cutoff = stamp;
-        } else if (stamp > g_link_cutoff) g_link_cutoff = stamp;
+    const uint8_t newer = stamp > g_link_cutoff;
+    if (newer && !g_link_hold) g_link_last_ms = now_ms;
+    else if (g_link_back_ms == 0ULL || now_ms - g_link_last_ms >= THREAD_COMM_LINK_CLOSE_MS) {
+        g_link_hold = 1U;
+        g_link_back_ms = g_link_last_ms = now_ms;
+        g_link_cutoff = stamp;
+    } else if (newer) {
         g_link_last_ms = now_ms;
-        g_link_older = 0U;
+        g_link_cutoff = stamp;
         if (now_ms - g_link_back_ms >= THREAD_COMM_LINK_SETTLE_MS) g_link_hold = g_link_closed = 0U;
-    } else {
-        const uint8_t older = stamp < g_link_cutoff;
-        if (older && g_link_older) g_link_cutoff = stamp;
-        g_link_older = older;
     }
     (void)command_state_release();
 }
@@ -278,7 +276,7 @@ void thread_comm_note_link_heartbeat(uint64_t now_ms, uint64_t stamp)
  * overpressure closes carry its own clock. */
 static uint8_t link_hold_refuses_locked(uint64_t stamp)
 {
-    return g_link_hold || (g_link_cutoff != 0ULL && stamp <= g_link_cutoff);
+    return g_link_hold || stamp <= g_link_cutoff;
 }
 static uint8_t automatic_opens(uint8_t command)
 {

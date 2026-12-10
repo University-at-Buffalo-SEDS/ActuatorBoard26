@@ -61,8 +61,10 @@ static void report_for_a_minute(void) {
 static void check_at(uint64_t ms) { now_ms = ms; safety_check_heartbeat(); }
 static void beat(uint64_t ms, uint64_t stamp) {
     now_ms = ms;
-    assert(thread_comm_note_groundstation_heartbeat(ms) == 0);
-    thread_comm_note_link_heartbeat(ms, stamp);
+    for (int endpoint = 0; endpoint < 2; endpoint++) { /* HEART_BEAT and the board's own. */
+        assert(thread_comm_note_groundstation_heartbeat(ms) == 0);
+        thread_comm_note_link_heartbeat(ms, stamp);
+    }
 }
 static void drain(void) {
     thread_comm_msg_t msg; uint32_t epoch = 0;
@@ -253,11 +255,37 @@ int main(int argc, char **argv) {
     }
     /* Station clock after the loss: restarted far behind, set forward, then
      * set back once the hold is over. Opens pass as soon as the hold ends. */
-    const uint64_t S = CASE("clock_back") ? 500 : CASE("clock_forward") ? T * 1000 : CASE("no_clock") ? 0 : T;
-    beat(5000, S ? S + 5000 : 0); beat(5500, S ? S + 5500 : 0); beat(6000, S ? S + 6000 : 0);
+    const uint64_t S = CASE("clock_back") ? 500 : CASE("clock_forward") ? T * 1000 : T;
+    if (CASE("no_clock")) { /* Unstamped heartbeats never end the hold or change the cutoff; closes pass. */
+        for (uint64_t t = 5000; t < 30000; t += 500) { beat(t, 0); refused(opens[port], 0); refused(opens[port], T + 3000); }
+        ports[port].ODR = 1; queue(closes[port], 0); drain(); assert(!gas());
+        beat(30000, T + 30000); beat(30500, T + 30500); beat(30600, 0); beat(31000, T + 31000);
+        refused(opens[port], T + 30900); beat(31500, 0); beat(33500, 0);
+        refused(opens[port], 0); refused(opens[port], T + 30900); accepted(opens[port], T + 31001); return 0;
+    }
+    if (CASE("same_stamp")) { /* One old heartbeat again and again is not a link. */
+        for (uint64_t t = 5000; t < 30000; t += 500) { beat(t, T + 2000); refused(opens[port], T + 3000); }
+        return 0;
+    }
+    if (CASE("back_while_settling")) {
+        beat(5000, T + 5000); beat(5500, T + 5500); beat(5600, 400);
+        for (uint64_t t = 6000; t < 8000; t += 500) { beat(t, t - 5200); refused(opens[port], t - 5199); }
+        beat(8000, 2800); accepted(opens[port], 2801); return 0;
+    }
+    beat(5000, S + 5000); beat(5500, S + 5500); beat(6000, S + 6000);
     assert(!g_link_hold);
     if (CASE("later_back")) {
-        beat(6500, 1000); refused(opens[port], 1500); beat(7000, 1500); accepted(opens[port], 1501);
+        /* 7500 starts the 1 s again, 8500 ends it. */
+        for (uint64_t t = 6500; t < 8500; t += 500) { beat(t, t - 5500); refused(opens[port], t - 5499); }
+        beat(8500, 3000); accepted(opens[port], 3001);
+    } else if (CASE("two_late_heartbeats")) { /* Different and advancing, between and right after new ones. */
+        beat(6400, T + 2000); beat(6450, T + 2500); refused(opens[port], T + 3000);
+        for (uint64_t t = 6500; t < 12000; t += 500) {
+            beat(t, T + t); beat(t + 100, T + 2000 + t / 100); beat(t + 400, T + 2001 + t / 100); refused(opens[port], T + 3000);
+        }
+        /* Two new ones lost on top. */
+        beat(12400, T + 2600); beat(12900, T + 2700); refused(opens[port], T + 3000); beat(12950, T + 12950);
+        refused(opens[port], T + 3000); accepted(opens[port], T + 12951);
     } else if (CASE("late_heartbeat")) { /* Single late ones from the loss, between new ones. */
         for (uint64_t t = 6500; t < 9000; t += 500) {
             beat(t, T + 2000); refused(opens[port], T + 3000); beat(t + 10, T + t);
@@ -268,8 +296,8 @@ int main(int argc, char **argv) {
         beat(12000, T + 12000); beat(12500, T + 12500); beat(13000, T + 13000);
         beat(13100, T + 2000); refused(opens[port], T + 11500);
     } else {
-        assert(CASE("clock_back") || CASE("clock_forward") || CASE("no_clock"));
-        accepted(opens[port], S ? S + 6001 : 1);
+        assert(CASE("clock_back") || CASE("clock_forward"));
+        accepted(opens[port], S + 6001);
         /* A second loss in the new time base does the same. */
         check_at(7600); assert(!gas() && thread_comm_link_closed());
         beat(9000, 300); beat(9500, 800); beat(10000, 1300); accepted(opens[port], 1301);
@@ -344,14 +372,14 @@ class LinkLossTests(unittest.TestCase):
     def test_an_open_sent_in_a_loss_with_the_drives_off_is_refused(self):
         self.each('late_open')
 
-    def test_one_late_heartbeat_does_not_admit_an_old_open(self):
-        self.each('late_heartbeat')
+    def test_late_heartbeats_do_not_admit_an_old_open(self):
+        self.each('late_heartbeat', 'two_late_heartbeats', 'same_stamp', 'no_clock')
 
     def test_closes_and_aborts_are_never_held(self):
         self.each('closes_pass', 'abort_passes', 'auto_abort_passes', 'aborted_state_passes')
 
     def test_station_clock_changes_do_not_extend_the_hold(self):
-        self.each('clock_back', 'clock_forward', 'no_clock', 'later_back')
+        self.each('clock_back', 'clock_forward', 'later_back', 'back_while_settling')
 
     def test_other_causes_still_send_the_network_abort(self):
         self.each('other_cause', states=(1, 2, 6), ports=(-1, 2))
