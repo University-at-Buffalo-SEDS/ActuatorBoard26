@@ -124,7 +124,17 @@ bool launch_link_service(uint32_t now, lx_message_t *out)
     return thread_comm_launch_visit(service_locked, &c) != 0U;
 }
 
-bool launch_link_igniter_on_locked(uint64_t stamp) { return lx_ab_igniter_on(&g_ab, stamp); }
+bool launch_link_igniter_on_locked(uint64_t stamp)
+{
+    const uint32_t now = (uint32_t)tx_time_get();
+    if (g_ab.state == LX_AB_ARMED && g_ab.stamp == stamp && !g_ab.over && lx_ab_igniter_late(&g_ab, now)) {
+        /* Too late: the igniter stays off and the launch ends for both boards. */
+        lx_ab_cancel(&g_ab, LX_TOO_LATE, now);
+        disarm(NULL, stamp);
+        return false;
+    }
+    return lx_ab_igniter_on(&g_ab, stamp);
+}
 
 void launch_link_by_hand_locked(bool on)
 {

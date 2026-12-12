@@ -74,10 +74,14 @@ Messages repeat every 100 ms with fresh times.
 - CANCELLED says whether Pilot opened. If it stayed closed the latch is removed. Once
   Pilot opened, a CANCEL only switches the igniter off; the latch stays until
   `Reset all boards`.
+- A late igniter stays off: more than 250 ms after its time (at most 5.5 s after the
+  press), for example after the control task stood still, the igniter is not switched
+  on and the Launch ends for both boards (reason `TOO_LATE`); the Valve Board keeps
+  Pilot closed if it hears it before Pilot's time.
 - Igniter off by hand close to or after Pilot's time switches the igniter off but
-  leaves the automatic aborts off: from 0.1 s plus the clock limit before Pilot's time
-  the latch stays, and once Pilot's time has surely passed nothing is sent to the
-  Valve Board.
+  leaves the automatic aborts off: from 0.15 s before Pilot's earliest time the latch
+  stays, and once Pilot's latest time (0.5 s late, plus 0.15 s) has passed nothing is
+  sent to the Valve Board.
 - "The igniter was never on" is said only for a Launch that can no longer fire, only if
   this board has run since the press, and not if the igniter was switched on by hand
   from 20 s before the press on. The igniter current sense is not used.

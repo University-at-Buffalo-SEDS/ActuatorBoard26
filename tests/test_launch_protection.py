@@ -54,7 +54,7 @@ static void control(void) {
     service_launch_sequence();
 }
 static lx_vb_t vb = {.boot = 5};
-static int silent, deaf; /* silent: nothing from the Valve Board arrives; deaf: nothing reaches it */
+static int silent, deaf, still; /* silent: nothing from the Valve Board arrives; deaf: nothing reaches it; still: the control task stands still */
 static uint64_t next_beat;
 static void to_vb(const lx_message_t *m);
 static void to_ab(const lx_message_t *m) {
@@ -71,7 +71,8 @@ static void go(uint64_t ms) {
         lx_vb_service(&vb, (uint32_t)now_ms, &m); to_ab(&m);
         if (lx_vb_pilot_due(&vb, (uint32_t)now_ms)) lx_vb_pilot_opened(&vb);
         assert(launch_link_service((uint32_t)now_ms, &m)); to_vb(&m);
-        control(); safety_check_heartbeat();
+        if (!still) control();
+        safety_check_heartbeat();
     }
 }
 static void press(uint64_t stamp) { lx_vb_start(&vb, stamp, (uint32_t)stamp + 5000U, (uint32_t)stamp + 10000U, (uint32_t)now_ms); }
@@ -101,6 +102,9 @@ int main(int argc, char **argv) {
     else if (CASE("hand_off_at_pilot")) { press(10000); state_launch(10001); go(20100); assert(vb.outcome == LX_PILOT_OPENED); by_hand(CMD_IGNITER_OFF); assert(!(out & 1U)); live = 1; }
     else if (CASE("vb_abort_late")) { press(10000); state_launch(10001); go(22000); lx_vb_cancel(&vb, LX_ABORT_OPERATOR, (uint32_t)now_ms); go(22100); assert(!(out & 1U)); live = 1; }
     else if (CASE("ab_abort")) { press(10000); state_launch(10001); go(12000); assert(thread_comm_request_manual_abort() == TX_SUCCESS); go(13000); assert(!launch_latch); return 0; }
+    else if (CASE("igniter_late")) { /* the control task stands still over the igniter's time: igniter stays off, Pilot closed */
+        press(10000); state_launch(10001); go(14900); still = 1; go(15000 + LX_IGNITER_LATE_MS + 20); still = 0; go(16000); assert(!fired && vb.outcome == LX_DENIED && vb.reason == (LX_BY_AB | LX_TOO_LATE)); }
+    else if (CASE("igniter_in_time")) { press(10000); state_launch(10001); go(14900); still = 1; go(15000 + LX_IGNITER_LATE_MS - 30); still = 0; go(16000); assert(fired); live = 1; }
     else if (CASE("holdoff")) { /* AB's "armed" is lost; VB's cancel comes just after the igniter went off; the next Launch fires. */
         press(10000); state_launch(10001); while (!g_launch_sequence_active) go(now_ms + 10); deaf = silent = 1; go(25500); assert(fired == 1 && g_launch_sequence_holdoff_active); deaf = silent = 0;
         go(40000); assert(!launch_latch && vb.outcome == LX_ENDED); press(40000); go(52000); assert(fired == 2 && vb.outcome == LX_PILOT_OPENED); return 0; }
@@ -171,8 +175,8 @@ def build(cls, root=ROOT, link=None, note='thread_comm_note_link_heartbeat(now_m
 
 class LaunchProtectionTests(unittest.TestCase):
     FAILED = ('state_only', 'too_old', 'not_confirmed', 'vb_gone', 'vb_cancels', 'vb_cancels_late', 'reset_waiting',
-              'hand_on_fault', 'hand_off_early')
-    THROUGH = ('confirmed', 'reset_confirmed', 'hand_off_late', 'hand_off_at_pilot', 'vb_abort_late')
+              'hand_on_fault', 'hand_off_early', 'igniter_late')
+    THROUGH = ('confirmed', 'reset_confirmed', 'hand_off_late', 'hand_off_at_pilot', 'vb_abort_late', 'igniter_in_time')
     CAUSES = ('pressure', 'station', 'link', 'close')
 
     @classmethod
