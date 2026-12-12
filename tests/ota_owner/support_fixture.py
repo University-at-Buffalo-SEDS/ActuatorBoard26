@@ -401,6 +401,7 @@ static ULONG g_launch_sequence_igniter_start_ticks,g_launch_sequence_igniter_sto
 static thread_comm_launch_owner_t g_launch_owner;
 static int launch_link_igniter_on_locked(uint64_t stamp){(void)stamp;return 1;}
 static void launch_link_by_hand_locked(bool on){(void)on;}
+static uint8_t g_manual_refused;static bool launch_link_running_locked(void){return false;}
 '''
             effects+='\n'.join(function(main,n)for n in ['ms_to_ticks','igniter_on','igniter_off','apply_automatic_valve','apply_manual_valve_locked','service_launch_sequence_locked'])+'\n'
         extra=[source/'Core/Src/fill_motion.c',source/'Core/Src/fill_motion_status.c']

@@ -419,8 +419,11 @@ static void apply_automatic_valve(uint8_t command)
     }
 }
 
+static uint8_t g_manual_refused;
 static void apply_manual_valve_locked(void*context){
  uint8_t command=*(const uint8_t*)context;
+ /* Igniter on by hand is refused while a Launch runs; the caller reports it. */
+ if(command==CMD_IGNITER_ON&&launch_link_running_locked()){g_manual_refused=1U;return;}
  if(command==CMD_IGNITER_ON||command==CMD_IGNITER_OFF){
   /* A sequence stopped before its igniter ends the launch. */
   if(g_launch_sequence_active&&!g_launch_sequence_igniter_started)thread_comm_launch_drop_locked(g_launch_owner.source_utc);
@@ -476,6 +479,7 @@ static void handle_command(thread_comm_msg_t cmd,uint32_t command_epoch)
       const uint8_t opens=cmd.cmd==CMD_IGNITER_ON||cmd.cmd==CMD_NITROGEN_OPEN||cmd.cmd==CMD_NITROUS_OPEN;
       if(opens?thread_comm_manual_open_owned(cmd.timestamp_ms,command_epoch,apply_manual_valve_locked,&cmd.cmd)
               :thread_comm_manual_effect_owned(cmd.timestamp_ms,command_epoch,apply_manual_valve_locked,&cmd.cmd)){
+        if(g_manual_refused){g_manual_refused=0U;board_refusal_note(cmd.cmd,BOARD_REFUSAL_INTERLOCK);}
         if(cmd.cmd==CMD_IGNITER_ON||cmd.cmd==CMD_IGNITER_OFF)(void)publish_umbilical_status(CMD_IGNITER_ON,g_igniter_on);
         else if(cmd.cmd==CMD_NITROGEN_OPEN||cmd.cmd==CMD_NITROGEN_CLOSE)(void)publish_umbilical_status(CMD_NITROGEN_OPEN,g_nitrogen_open);
         else (void)publish_umbilical_status(CMD_NITROUS_OPEN,g_nitrous_open);

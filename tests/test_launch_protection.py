@@ -39,6 +39,7 @@ static uint8_t g_igniter_on, g_launch_sequence_active, g_launch_sequence_igniter
 static ULONG g_launch_sequence_igniter_start_ticks, g_launch_sequence_igniter_stop_ticks, g_launch_sequence_holdoff_start_ticks;
 static uint32_t g_launch_manual_epoch;
 static thread_comm_launch_owner_t g_launch_owner;
+static uint8_t g_manual_refused;
 static void publish_expected_outputs(void) {}
 static int publish_umbilical_status(unsigned c, unsigned v) { (void)c; (void)v; return 0; }
 static void apply_automatic_valve(uint8_t c) { (void)c; }
@@ -96,7 +97,9 @@ int main(int argc, char **argv) {
     else if (CASE("vb_gone")) { press(10000); state_launch(10001); deaf = 1; go(10050); silent = 1; }
     else if (CASE("vb_cancels")) { press(10000); state_launch(10001); go(12000); lx_vb_cancel(&vb, LX_ABORT_CONTINUITY, (uint32_t)now_ms); }
     else if (CASE("vb_cancels_late")) { press(10000); state_launch(10001); go(12000); deaf = silent = 1; go(17000); deaf = silent = 0; lx_vb_cancel(&vb, LX_ABORT_CONTINUITY, (uint32_t)now_ms); }
-    else if (CASE("hand_on_fault")) { press(10000); state_launch(10001); go(12000); fault_low = 1; by_hand(CMD_IGNITER_ON); }
+    else if (CASE("hand_on") || CASE("hand_on_fault")) { /* refused during the launch (msg219 item 2), with or without the fault pin */
+        press(10000); state_launch(10001); go(12000); fault_low = CASE("hand_on_fault"); by_hand(CMD_IGNITER_ON); assert(!(out & 1U) && g_launch_sequence_active); live = 1; }
+    else if (CASE("hand_off_before")) { press(10000); state_launch(10001); go(12000); by_hand(CMD_IGNITER_OFF); }
     else if (CASE("hand_off_early")) { press(10000); state_launch(10001); go(17000); assert(fired); by_hand(CMD_IGNITER_OFF); assert(!launch_latch); }
     else if (CASE("hand_off_late")) { press(10000); state_launch(10001); go(22000); by_hand(CMD_IGNITER_OFF); assert(!(out & 1U)); go(23000); assert(g_ab.state == LX_AB_ARMED); live = 1; }
     else if (CASE("hand_off_at_pilot")) { press(10000); state_launch(10001); go(20100); assert(vb.outcome == LX_PILOT_OPENED); by_hand(CMD_IGNITER_OFF); assert(!(out & 1U)); live = 1; }
@@ -175,8 +178,8 @@ def build(cls, root=ROOT, link=None, note='thread_comm_note_link_heartbeat(now_m
 
 class LaunchProtectionTests(unittest.TestCase):
     FAILED = ('state_only', 'too_old', 'not_confirmed', 'vb_gone', 'vb_cancels', 'vb_cancels_late', 'reset_waiting',
-              'hand_on_fault', 'hand_off_early', 'igniter_late')
-    THROUGH = ('confirmed', 'reset_confirmed', 'hand_off_late', 'hand_off_at_pilot', 'vb_abort_late', 'igniter_in_time')
+              'hand_off_before', 'hand_off_early', 'igniter_late')
+    THROUGH = ('confirmed', 'reset_confirmed', 'hand_off_late', 'hand_off_at_pilot', 'vb_abort_late', 'igniter_in_time', 'hand_on', 'hand_on_fault')
     CAUSES = ('pressure', 'station', 'link', 'close')
 
     @classmethod

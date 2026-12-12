@@ -74,6 +74,9 @@ Messages repeat every 100 ms with fresh times.
 - CANCELLED says whether Pilot opened. If it stayed closed the latch is removed. Once
   Pilot opened, a CANCEL only switches the igniter off; the latch stays until
   `Reset all boards`.
+- Igniter on by hand is refused from the accepted Launch until the igniter's time is
+  over (10 s after it) or the Launch has ended; the refusal is reported with reason
+  `INTERLOCK`. Igniter off by hand always passes.
 - A late igniter stays off: more than 250 ms after its time (at most 5.5 s after the
   press), for example after the control task stood still, the igniter is not switched
   on and the Launch ends for both boards (reason `TOO_LATE`); the Valve Board keeps

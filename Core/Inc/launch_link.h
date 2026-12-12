@@ -16,5 +16,7 @@ bool launch_link_service(uint32_t now, lx_message_t *out);
 
 /* Called under the state owner. */
 bool launch_link_igniter_on_locked(uint64_t stamp);
+/* A Launch is accepted and its igniter time is not over: igniter on by hand is refused. */
+bool launch_link_running_locked(void);
 void launch_link_by_hand_locked(bool on);
 #endif

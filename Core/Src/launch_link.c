@@ -124,6 +124,12 @@ bool launch_link_service(uint32_t now, lx_message_t *out)
     return thread_comm_launch_visit(service_locked, &c) != 0U;
 }
 
+bool launch_link_running_locked(void)
+{
+    const uint32_t now = (uint32_t)tx_time_get();
+    return (g_ab.state == LX_AB_NEVER_ARMED || g_ab.state == LX_AB_ARMED) && !g_ab.over && (int32_t)(now - (g_ab.igniter_at + LX_IGNITER_END_MS)) < 0;
+}
+
 bool launch_link_igniter_on_locked(uint64_t stamp)
 {
     const uint32_t now = (uint32_t)tx_time_get();

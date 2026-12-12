@@ -34,6 +34,7 @@ static struct { bool active; } g_fill_motion;
 static uint8_t g_aborted, g_launch_sequence_active, g_launch_sequence_igniter_started, g_launch_sequence_holdoff_active;
 static uint8_t g_igniter_on, g_nitrogen_open, g_nitrous_open;
 static thread_comm_launch_owner_t g_launch_owner;
+static uint8_t g_manual_refused;
 static uint32_t g_sim_last_valve_command;
 static uint64_t g_sim_last_valve_command_ms;
 static uint64_t now_ms, safety_heartbeat_missing_since_ms;

@@ -25,14 +25,14 @@ enum { CMD_NITROGEN_OPEN=9, CMD_NITROUS_OPEN=10,
 static int n2_solenoid, n20_solenoid, reject_open, aborted;
 static uint8_t g_nitrogen_open, g_nitrous_open,g_igniter_on;
 static int count, reported_command, reported_state, noted_command, noted_reason;
-enum { BOARD_REFUSAL_NONE = 0, BOARD_REFUSAL_STALE = 1 };
+enum { BOARD_REFUSAL_NONE = 0, BOARD_REFUSAL_STALE = 1, BOARD_REFUSAL_INTERLOCK = 4 };
 static void board_refusal_note(uint8_t command, uint8_t reason) { noted_command=command; noted_reason=reason; }
 static uint8_t thread_comm_refusal_reason(uint64_t t, uint32_t epoch) { assert(t==501&&epoch==7); return aborted ? 8U : 0U; }
 static int solenoidOn(int *p) { (void)p; return reject_open ? -1 : 0; }
 static void solenoidOff(int *p) { (void)p; }
 static uint8_t g_launch_sequence_active,g_launch_sequence_igniter_started,g_launch_sequence_holdoff_active;
 static void launch_link_by_hand_locked(int on){(void)on;}
-static struct{uint64_t source_utc;} g_launch_owner;static void thread_comm_launch_drop_locked(uint64_t s){(void)s;}
+static struct{uint64_t source_utc;} g_launch_owner;static uint8_t g_manual_refused;static int launch_link_running_locked(void){return 0;}static void thread_comm_launch_drop_locked(uint64_t s){(void)s;}
 static int igniter_on(void){return 0;}static void igniter_off(void){}
 static int thread_comm_manual_effect_owned(uint64_t t,uint32_t epoch,void(*apply)(void*),void*p){(void)t;assert(epoch==7);if(aborted)return 0;apply(p);return 1;}
 #define thread_comm_manual_open_owned thread_comm_manual_effect_owned
