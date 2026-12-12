@@ -71,7 +71,7 @@ static void go(uint64_t ms) {
         if (next_beat && now_ms >= next_beat) { assert(thread_comm_note_groundstation_heartbeat(now_ms) == 0); @NOTE@ next_beat += 500; }
         lx_vb_service(&vb, (uint32_t)now_ms, &m); to_ab(&m);
         if (lx_vb_pilot_due(&vb, (uint32_t)now_ms)) lx_vb_pilot_opened(&vb);
-        assert(launch_link_service((uint32_t)now_ms, &m)); to_vb(&m);
+        assert(launch_link_service((uint32_t)now_ms, false, &m)); to_vb(&m);
         if (!still) control();
         safety_check_heartbeat();
     }
@@ -113,6 +113,8 @@ int main(int argc, char **argv) {
         go(40000); assert(!launch_latch && vb.outcome == LX_ENDED); press(40000); go(52000); assert(fired == 2 && vb.outcome == LX_PILOT_OPENED); return 0; }
     else if (CASE("not_started")) { /* A sequence that the control task does not start is never "armed". */
         g_launch_sequence_holdoff_active = 1; g_launch_sequence_holdoff_start_ticks = (ULONG)now_ms; press(10000); go(26000); assert(!fired && vb.outcome != LX_PILOT_OPENED && !launch_latch); return 0; }
+    else if (CASE("fired_lost")) { /* armed; everything from AB lost from just before its igniter: VB never hears "fired", Pilot stays closed, the igniter is stopped */
+        press(10000); state_launch(10001); go(14990); deaf = 1; go(21000); assert(fired && !(out & 1U) && vb.outcome == LX_ENDED && vb.reason == (LX_BY_VB | LX_IGNITER_OFF)); deaf = 0; }
     else if (CASE("confirmed") || reset) { if (reset == 1) deaf = 1; press(10000); state_launch(10001); live = reset != 1; }
     else return 2;
     go(26000);
@@ -177,7 +179,7 @@ def build(cls, root=ROOT, link=None, note='thread_comm_note_link_heartbeat(now_m
 
 
 class LaunchProtectionTests(unittest.TestCase):
-    FAILED = ('state_only', 'too_old', 'not_confirmed', 'vb_gone', 'vb_cancels', 'vb_cancels_late', 'reset_waiting',
+    FAILED = ('state_only', 'too_old', 'not_confirmed', 'vb_gone', 'vb_cancels', 'vb_cancels_late', 'reset_waiting', 'fired_lost',
               'hand_off_before', 'hand_off_early', 'igniter_late')
     THROUGH = ('confirmed', 'reset_confirmed', 'hand_off_late', 'hand_off_at_pilot', 'vb_abort_late', 'igniter_in_time', 'hand_on', 'hand_on_fault')
     CAUSES = ('pressure', 'station', 'link', 'close')

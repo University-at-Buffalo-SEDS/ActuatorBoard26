@@ -68,7 +68,7 @@ static void igniter_command(uint64_t at, uint64_t stamp) {
     station_ms = at; assert(Valve_Command_handler(&p, 0) != SEDS_OK); control();
     int64_t age; assert(board_recovery_stamp_age(0, board_stamp_pack(epoch, stamp), &age));
     if (age <= 5000) (void)exchange_launch(board_stamp_pack(epoch, stamp), age, (uint32_t)now_ms);
-    lx_message_t out; assert(launch_link_service((uint32_t)now_ms, &out)); control();
+    lx_message_t out; assert(launch_link_service((uint32_t)now_ms, false, &out)); control();
 }
 static void abort_from(const char *text, size_t n, uint64_t stamp) {
     const SedsPacketView p = {.ty = SEDS_DT_ABORT, .sender = "GS", .sender_len = 2, .payload = (const uint8_t *)text,

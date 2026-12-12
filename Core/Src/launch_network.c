@@ -30,16 +30,27 @@ void launch_network_handle(const SedsPacketView *packet)
     g_inbox[g_waiting++].at = (uint32_t)tx_time_get();
 }
 
+/* SEDSnet still delivers an exchange message of this board; with end, that delivery is ended. */
+static bool delivering(bool end)
+{
+    SedsReliablePendingRow rows[8];
+    bool found = false;
+    const int32_t total = seds_router_copy_reliable_pending(g_router.r, 0U, rows, 8U);
+    for (int32_t i = 0; i < total && i < 8; ++i)
+        if (rows[i].data_type == SEDS_DT_LAUNCH_EXCHANGE) {
+            found = true;
+            if (end) (void)seds_router_complete_reliable(g_router.r, rows[i].packet_id);
+        }
+    return found;
+}
+
 /* Replaces this board's earlier message, so that no repeated copy carries old times. */
 static void send(const lx_message_t *m)
 {
     static const uint32_t receiver = SEDS_EP_VALVE_BOARD;
-    SedsReliablePendingRow rows[8];
     uint8_t payload[LX_SIZE];
     if (m->kind == 0U) return;
-    const int32_t total = seds_router_copy_reliable_pending(g_router.r, 0U, rows, 8U);
-    for (int32_t i = 0; i < total && i < 8; ++i)
-        if (rows[i].data_type == SEDS_DT_LAUNCH_EXCHANGE) (void)seds_router_complete_reliable(g_router.r, rows[i].packet_id);
+    (void)delivering(true);
     lx_encode(m, payload);
     SedsPacketView packet = {
         .ty = SEDS_DT_LAUNCH_EXCHANGE, .data_size = LX_SIZE,
@@ -74,7 +85,7 @@ void launch_network_service(void)
             memmove(&g_inbox[0], &g_inbox[1], --g_waiting * sizeof g_inbox[0]);
             send(&out);
         }
-        if (launch_link_service((uint32_t)tx_time_get(), &out)) send(&out);
+        if (launch_link_service((uint32_t)tx_time_get(), delivering(false), &out)) send(&out);
     }
     (void)telemetry_router_leave();
 }

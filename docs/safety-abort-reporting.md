@@ -52,13 +52,22 @@ Messages repeat every 100 ms with fresh times.
 | ACCEPTED | Actuator Board | accepted and igniter in y ms, or refused with a reason |
 | CONFIRM | Valve Board | repeated until Pilot is due |
 | CONFIRMED | Actuator Board | its state: armed, or why not |
+| CONFIRMED with FIRED | Actuator Board | its sequence switched the igniter on for this Launch; sent at once, again only after SEDSnet gave up delivering it |
+| REPORT with FIRED_SEEN | Valve Board | it has "fired"; also in every later CONFIRM. The Actuator Board stops telling |
 | CANCEL, CANCELLED | either | repeated until the other board answers |
 
 - The igniter comes on only after a CONFIRM that arrived before it was due. It counts
   from the Valve Board's "igniter in x ms", so the boards need no equal clocks. That
   time is fixed once the sequence goes to the control task; later copies of COMMAND
   do not move it, so the times this board reports are the times it fires. The Valve
-  Board opens Pilot 5 s after the latest igniter time these reports allow.
+  Board opens Pilot 5 s after the latest igniter time these reports allow, and only
+  after this board said "fired".
+- "Fired": when the sequence switches the igniter on, this board tells the Valve Board
+  at once (CONFIRMED with flag FIRED; the igniter by hand never counts). SEDSnet's
+  reliable delivery carries it; this board sends it again only 300 ms after that
+  delivery ended without the Valve Board's word (FIRED_SEEN, in a REPORT or in every
+  later CONFIRM), and stops at that word. Without "fired" by 10.5 s after the press the
+  Valve Board keeps Pilot closed and cancels, which switches the igniter off.
 - Taking the CONFIRM sets the launch latch. A cancel before the igniter time removes
   it again, and every automatic Abort works.
 - The latch carries the Launch stamp (backup registers 24 and 25). After a restart of

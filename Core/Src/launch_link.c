@@ -17,6 +17,7 @@ typedef struct {
     lx_message_t *out;
     int64_t age;
     uint32_t boot, now;
+    bool delivering;
 } Call;
 
 static bool ran_since(const Call *c) { return c->age != LAUNCH_LINK_AGE_UNKNOWN && c->age < (int64_t)c->now - START_MARGIN_MS; }
@@ -105,6 +106,7 @@ static void service_locked(void *context)
         c->in = NULL;
         if (c->out->kind != 0U) return;
     }
+    g_ab.delivering = c->delivering;
     lx_ab_service(&g_ab, c->now, c->out);
 }
 
@@ -112,14 +114,14 @@ void launch_link_init(void) { thread_comm_bind_launch_ended(ended_locked); }
 
 bool launch_link_receive(const lx_message_t *m, int64_t age, uint32_t boot, uint32_t now, lx_message_t *answer)
 {
-    Call c = {m, answer, age, boot, now};
+    Call c = {m, answer, age, boot, now, false};
     memset(answer, 0, sizeof *answer);
     return thread_comm_launch_visit(receive_locked, &c) != 0U;
 }
 
-bool launch_link_service(uint32_t now, lx_message_t *out)
+bool launch_link_service(uint32_t now, bool delivering, lx_message_t *out)
 {
-    Call c = {NULL, out, LAUNCH_LINK_AGE_UNKNOWN, 0U, now};
+    Call c = {NULL, out, LAUNCH_LINK_AGE_UNKNOWN, 0U, now, delivering};
     memset(out, 0, sizeof *out);
     return thread_comm_launch_visit(service_locked, &c) != 0U;
 }
