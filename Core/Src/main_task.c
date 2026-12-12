@@ -422,6 +422,8 @@ static void apply_automatic_valve(uint8_t command)
 static void apply_manual_valve_locked(void*context){
  uint8_t command=*(const uint8_t*)context;
  if(command==CMD_IGNITER_ON||command==CMD_IGNITER_OFF){
+  /* A sequence stopped before its igniter ends the launch. */
+  if(g_launch_sequence_active&&!g_launch_sequence_igniter_started)thread_comm_launch_drop_locked(g_launch_owner.source_utc);
   g_launch_sequence_active=0U;g_launch_sequence_igniter_started=0U;g_launch_sequence_holdoff_active=0U;
   if(command==CMD_IGNITER_ON){if(igniter_on())launch_link_by_hand_locked(true);}
   else{igniter_off();launch_link_by_hand_locked(false);}

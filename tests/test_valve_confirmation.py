@@ -32,6 +32,7 @@ static int solenoidOn(int *p) { (void)p; return reject_open ? -1 : 0; }
 static void solenoidOff(int *p) { (void)p; }
 static uint8_t g_launch_sequence_active,g_launch_sequence_igniter_started,g_launch_sequence_holdoff_active;
 static void launch_link_by_hand_locked(int on){(void)on;}
+static struct{uint64_t source_utc;} g_launch_owner;static void thread_comm_launch_drop_locked(uint64_t s){(void)s;}
 static int igniter_on(void){return 0;}static void igniter_off(void){}
 static int thread_comm_manual_effect_owned(uint64_t t,uint32_t epoch,void(*apply)(void*),void*p){(void)t;assert(epoch==7);if(aborted)return 0;apply(p);return 1;}
 #define thread_comm_manual_open_owned thread_comm_manual_effect_owned

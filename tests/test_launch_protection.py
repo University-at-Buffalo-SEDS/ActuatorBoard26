@@ -83,7 +83,7 @@ int main(int argc, char **argv) {
     const uint8_t state = (uint8_t)atoi(argv[2]);
     const int reset = CASE("reset_waiting") ? 1 : CASE("reset_confirmed") ? 2 : 0;
     TX_BYTE_POOL pool = {0};
-    (void)read_outputs; (void)prepare; (void)by_hand;
+    (void)read_outputs; (void)prepare;
     assert(thread_comm_init(&pool) == 0); board_recovery_bind_owner(read_out, prepare, finish); @BIND@
     assert(thread_comm_set_flight_state(state) == 0);
     assert(thread_comm_note_groundstation_heartbeat(1) == 0); next_beat = 500; go(10000);
@@ -95,6 +95,8 @@ int main(int argc, char **argv) {
     else if (CASE("vb_gone")) { press(10000); state_launch(10001); deaf = 1; go(10050); silent = 1; }
     else if (CASE("vb_cancels")) { press(10000); state_launch(10001); go(12000); lx_vb_cancel(&vb, LX_ABORT_CONTINUITY, (uint32_t)now_ms); }
     else if (CASE("vb_cancels_late")) { press(10000); state_launch(10001); go(12000); deaf = silent = 1; go(17000); deaf = silent = 0; lx_vb_cancel(&vb, LX_ABORT_CONTINUITY, (uint32_t)now_ms); }
+    else if (CASE("hand_on_fault")) { press(10000); state_launch(10001); go(12000); fault_low = 1; by_hand(CMD_IGNITER_ON); }
+    else if (CASE("hand_off_early")) { press(10000); state_launch(10001); go(17000); assert(fired); by_hand(CMD_IGNITER_OFF); assert(!launch_latch); }
     else if (CASE("holdoff")) { /* AB's "armed" is lost; VB's cancel comes just after the igniter went off; the next Launch fires. */
         press(10000); state_launch(10001); while (!g_launch_sequence_active) go(now_ms + 10); deaf = silent = 1; go(25500); assert(fired == 1 && g_launch_sequence_holdoff_active); deaf = silent = 0;
         go(40000); assert(!launch_latch && vb.outcome == LX_ENDED); press(40000); go(52000); assert(fired == 2 && vb.outcome == LX_PILOT_OPENED); return 0; }
@@ -164,7 +166,8 @@ def build(cls, root=ROOT, link=None, note='thread_comm_note_link_heartbeat(now_m
 
 
 class LaunchProtectionTests(unittest.TestCase):
-    FAILED = ('state_only', 'too_old', 'not_confirmed', 'vb_gone', 'vb_cancels', 'vb_cancels_late', 'reset_waiting')
+    FAILED = ('state_only', 'too_old', 'not_confirmed', 'vb_gone', 'vb_cancels', 'vb_cancels_late', 'reset_waiting',
+              'hand_on_fault', 'hand_off_early')
     THROUGH = ('confirmed', 'reset_confirmed')
     CAUSES = ('pressure', 'station', 'link', 'close')
 
