@@ -173,6 +173,7 @@ static void manual_stop_apply_locked(void)
 static void launch_stop_locked(void)
 {
     g_launch_sequence_active=0U;g_launch_sequence_igniter_started=0U;
+    g_launch_sequence_holdoff_active=0U;
     igniter_off();
 }
 
@@ -336,9 +337,11 @@ static void service_plumbing_retract(void){
  (void)thread_comm_fill_visit_epoch(0U,service_legacy_locked,0);
 }
 
-typedef struct{uint32_t start;uint32_t epoch;} LaunchStart;
+typedef struct{uint32_t start;uint32_t epoch;uint64_t source;} LaunchStart;
 static void start_launch_sequence_locked(void*context){
- LaunchStart*q=context;if(g_launch_sequence_active||g_launch_sequence_holdoff_active)return;
+ LaunchStart*q=context;
+ /* Not started: the launch ends, or the Valve Board would be told "armed". */
+ if(g_launch_sequence_active||g_launch_sequence_holdoff_active){thread_comm_launch_drop_locked(q->source);return;}
  g_launch_manual_epoch=q->epoch;g_launch_sequence_igniter_start_ticks=q->start;
  g_launch_sequence_igniter_stop_ticks=q->start+ms_to_ticks(LAUNCH_SEQUENCE_IGNITER_ON_DURATION_MS);
  g_launch_sequence_igniter_started=0U;g_launch_sequence_active=1U;
@@ -346,7 +349,7 @@ static void start_launch_sequence_locked(void*context){
 static void start_launch_sequence(uint64_t source,uint32_t epoch){
  thread_comm_launch_owner_t owner={0};
  if(!thread_comm_launch_claim(source,epoch,&owner))return;
- LaunchStart request={(uint32_t)tx_time_get()+(uint32_t)ms_to_ticks(THREAD_COMM_LAUNCH_EFFECT_DELAY_MS),owner.epoch};
+ LaunchStart request={(uint32_t)tx_time_get()+(uint32_t)ms_to_ticks(THREAD_COMM_LAUNCH_EFFECT_DELAY_MS),owner.epoch,owner.source_utc};
  g_launch_owner=owner;
  (void)thread_comm_launch_begin_owned_deadline(&owner,start_launch_sequence_locked,&request,&request.start);
 }

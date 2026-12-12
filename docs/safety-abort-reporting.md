@@ -63,6 +63,9 @@ Messages repeat every 100 ms with fresh times.
   Valve Board restarted as well, the latch stays until `Reset all boards`.
 - Refused: a Launch older than 5 s, pressed before this board's start, not newer than
   one that is over, or in Abort.
+- "Armed" means that the control task runs this Launch's igniter sequence. A sequence
+  that did not start ends the Launch; so does a CANCEL that comes after the igniter
+  went off, also during the 1.5 s before the next sequence may start.
 - Any stop on this board (Abort, igniter off by hand) ends the Launch and is sent to
   the Valve Board, which then keeps Pilot closed. Silence after "armed" stops nothing.
 - "The igniter was never on" is said only for a Launch that can no longer fire, only if

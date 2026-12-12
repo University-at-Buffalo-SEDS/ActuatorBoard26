@@ -2,7 +2,7 @@
 the station stays in flight state Launch. A Launch confirmed by the Valve Board
 switches them off, also after a reset.
 
-Runs the production state owner, link supervision and launch_link.c; the Valve Board
+Runs the production state owner, link supervision, igniter sequence and launch_link.c; the Valve Board
 is the same exchange module in its other role. Outputs and time are host stubs."""
 import ast
 import pathlib
@@ -29,20 +29,29 @@ ULONG tx_time_get(void) { return (ULONG)now_ms; }
 @CHECK@
 static uint32_t out; /* 1 igniter, 2 nitrogen, 4 nitrous */
 static uint8_t read_out(uint32_t *mask) { *mask = out; return BOARD_RECOVERY_OUTPUTS_VALID | (out ? 0U : BOARD_RECOVERY_SAFE_OUTPUTS); }
-static thread_comm_launch_owner_t owner;
-static uint32_t fire_at; static int running, fired;
-static void stop(void) { out &= ~1U; running = 0; }
-static void begin(void *c) { (void)c; running = 1; }
+static int fired, fault_low;
+typedef struct { uint32_t *out; } igniter_t;
+static igniter_t igniter = {&out};
+static int igniterOn(igniter_t *h) { if (fault_low) return -1; *h->out |= 1U; return 0; }
+static void igniterOnLaunch(igniter_t *h) { *h->out |= 1U; fired++; }
+static void igniterOff(igniter_t *h) { *h->out &= ~1U; }
+static uint8_t g_igniter_on, g_launch_sequence_active, g_launch_sequence_igniter_started, g_launch_sequence_holdoff_active;
+static ULONG g_launch_sequence_igniter_start_ticks, g_launch_sequence_igniter_stop_ticks, g_launch_sequence_holdoff_start_ticks;
+static uint32_t g_launch_manual_epoch;
+static thread_comm_launch_owner_t g_launch_owner;
+static void publish_expected_outputs(void) {}
+static int publish_umbilical_status(unsigned c, unsigned v) { (void)c; (void)v; return 0; }
+static void apply_automatic_valve(uint8_t c) { (void)c; }
 @LINK@
-static void step(void *c) { (void)c;
-    if (running == 1 && now_ms >= fire_at) { if (!launch_link_igniter_on_locked(owner.source_utc)) { running = 0; return; } out |= 1U; running = 2; fired = 1; }
-    if (running == 2 && now_ms >= fire_at + 10000U) { out &= ~1U; running = 0; } }
-static void control(void) { /* main_task.c: claim, begin, service, complete */
+@SEQUENCE@
+static void by_hand(uint8_t command) { /* as handle_command does, under the state owner */
+    assert(tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) == TX_SUCCESS); apply_manual_valve_locked(&command); assert(tx_mutex_put(&g_thread_comm_state_mutex) == TX_SUCCESS);
+}
+static void control(void) {
     thread_comm_msg_t m; uint32_t e = 0;
     while (thread_comm_receive_owned(&m, &e) == TX_SUCCESS)
-        if (m.cmd == CMD_IGNITER_SEQUENCE && thread_comm_launch_claim(m.timestamp_ms, e, &owner)) (void)thread_comm_launch_begin_owned_deadline(&owner, begin, 0, &fire_at);
-    (void)thread_comm_launch_effect_owned(&owner, step, 0);
-    if (!running) thread_comm_launch_complete_owned(&owner);
+        if (m.cmd == CMD_IGNITER_SEQUENCE) start_launch_sequence(m.timestamp_ms, e);
+    service_launch_sequence();
 }
 static lx_vb_t vb = {.boot = 5};
 static int silent, deaf; /* silent: nothing from the Valve Board arrives; deaf: nothing reaches it */
@@ -74,7 +83,7 @@ int main(int argc, char **argv) {
     const uint8_t state = (uint8_t)atoi(argv[2]);
     const int reset = CASE("reset_waiting") ? 1 : CASE("reset_confirmed") ? 2 : 0;
     TX_BYTE_POOL pool = {0};
-    (void)read_outputs; (void)prepare;
+    (void)read_outputs; (void)prepare; (void)by_hand;
     assert(thread_comm_init(&pool) == 0); board_recovery_bind_owner(read_out, prepare, finish); @BIND@
     assert(thread_comm_set_flight_state(state) == 0);
     assert(thread_comm_note_groundstation_heartbeat(1) == 0); next_beat = 500; go(10000);
@@ -86,10 +95,16 @@ int main(int argc, char **argv) {
     else if (CASE("vb_gone")) { press(10000); state_launch(10001); deaf = 1; go(10050); silent = 1; }
     else if (CASE("vb_cancels")) { press(10000); state_launch(10001); go(12000); lx_vb_cancel(&vb, LX_ABORT_CONTINUITY, (uint32_t)now_ms); }
     else if (CASE("vb_cancels_late")) { press(10000); state_launch(10001); go(12000); deaf = silent = 1; go(17000); deaf = silent = 0; lx_vb_cancel(&vb, LX_ABORT_CONTINUITY, (uint32_t)now_ms); }
+    else if (CASE("holdoff")) { /* AB's "armed" is lost; VB's cancel comes just after the igniter went off; the next Launch fires. */
+        press(10000); state_launch(10001); while (!g_launch_sequence_active) go(now_ms + 10); deaf = silent = 1; go(25500); assert(fired == 1 && g_launch_sequence_holdoff_active); deaf = silent = 0;
+        go(40000); assert(!launch_latch && vb.outcome == LX_ENDED); press(40000); go(52000); assert(fired == 2 && vb.outcome == LX_PILOT_OPENED); return 0; }
+    else if (CASE("not_started")) { /* A sequence that the control task does not start is never "armed". */
+        g_launch_sequence_holdoff_active = 1; g_launch_sequence_holdoff_start_ticks = (ULONG)now_ms; press(10000); go(26000); assert(!fired && vb.outcome != LX_PILOT_OPENED && !launch_latch); return 0; }
     else if (CASE("confirmed") || reset) { if (reset == 1) deaf = 1; press(10000); state_launch(10001); live = reset != 1; }
     else return 2;
     go(26000);
-    if (live) assert(fired);
+    if (live) assert(fired && (reset || vb.outcome == LX_PILOT_OPENED));
+    else assert(vb.outcome != LX_PILOT_OPENED);
     if (reset) { /* Only the backup registers stay. */
         const uint8_t mark = launch_latch;
         @RESET@
@@ -113,13 +128,15 @@ int main(int argc, char **argv) {
     return 0;
 }
 """
+SEQUENCE = ('ms_to_ticks', 'igniter_on', 'igniter_off', 'launch_stop_locked', 'start_launch_sequence_locked', 'start_launch_sequence',
+            'service_launch_sequence_locked', 'service_launch_sequence', 'apply_manual_valve_locked')
 RESET = ('g_thread_comm_initialized = 0; g_thread_comm_abort = 0; memset(&g_accepted_launch, 0, sizeof g_accepted_launch); '
-         'g_launch_continuity = 0; g_safety_report_closing = 0; running = 0; out = 0; '
+         'g_launch_continuity = 0; g_safety_report_closing = 0; g_launch_sequence_active = g_launch_sequence_igniter_started = g_launch_sequence_holdoff_active = 0; out = 0; '
          'g_thread_comm_flight_state = ACTUATOR_FLIGHT_STATE_STARTUP; ')
 
 
 def build(cls, root=ROOT, link=None, note='thread_comm_note_link_heartbeat(now_ms, now_ms);',
-          bind='launch_link_init(); assert(thread_comm_bind_launch_stop(stop) == 0);',
+          bind='launch_link_init(); assert(thread_comm_bind_launch_stop(launch_stop_locked) == 0);',
           reset='g_launch_mark_owned = 0; memset(&g_ab, 0, sizeof g_ab); memset(&g_confirm, 0, sizeof g_confirm);'):
     owner = (root / 'Core/Src/thread_comm.c').read_text()
     safety = (root / 'Core/Src/safety_task.c').read_text()
@@ -130,7 +147,10 @@ def build(cls, root=ROOT, link=None, note='thread_comm_note_link_heartbeat(now_m
     code = code[:code.index('int main(void)')].replace('PRODUCTION', owner)
     limits = '\n'.join(re.findall(r'#define SAFETY_(?:LINK_ABORT|INITIAL_HEARTBEAT|HEARTBEAT_TIMEOUT)_MS .*', safety))
     link = link or (root / 'Core/Src/launch_link.c').read_text()
-    harness = HARNESS.replace('@CHECK@', limits + '\n' + function(safety, 'safety_check_heartbeat')).replace('@LINK@', link)
+    main = (root / 'Core/Src/main_task.c').read_text()
+    sequence = '\n'.join([*re.findall(r'(?m)^#define LAUNCH_SEQUENCE_\w+ +\w+', main), next(l for l in main.splitlines() if l.endswith('LaunchStart;')),
+                          *(function(main, n) for n in SEQUENCE)])
+    harness = HARNESS.replace('@CHECK@', limits + '\n' + function(safety, 'safety_check_heartbeat')).replace('@LINK@', link).replace('@SEQUENCE@', sequence)
     harness = harness.replace('@NOTE@', note).replace('@BIND@', bind).replace('@RESET@', RESET + reset)
     cls.tmp = tempfile.TemporaryDirectory(prefix='launch-protection-')
     cls.addClassCleanup(cls.tmp.cleanup)
@@ -167,6 +187,11 @@ class LaunchProtectionTests(unittest.TestCase):
 
     def test_a_failed_launch_leaves_every_protection_on(self):
         self.each(self.FAILED)
+
+    def test_armed_means_that_the_sequence_runs(self):
+        for case in ('holdoff', 'not_started'):
+            with self.subTest(case):
+                subprocess.run([str(self.exe), case, '6', 'pressure'], check=True)
 
     def test_a_confirmed_launch_never_aborts_by_itself(self):
         self.each(self.THROUGH)

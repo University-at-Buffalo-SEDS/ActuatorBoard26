@@ -1007,8 +1007,7 @@ void thread_comm_launch_stage_locked(uint64_t stamp, uint32_t igniter_at)
 }
 uint8_t thread_comm_launch_held_locked(uint64_t stamp)
 {
-    return (g_accepted_launch.phase == LAUNCH_RUNNING || g_accepted_launch.phase == LAUNCH_COMPLETED) &&
-        g_accepted_launch.owner.source_utc == stamp && launch_record_live_locked();
+    return g_accepted_launch.phase == LAUNCH_RUNNING && g_accepted_launch.owner.source_utc == stamp && launch_record_live_locked();
 }
 void thread_comm_launch_drop_locked(uint64_t stamp)
 {
