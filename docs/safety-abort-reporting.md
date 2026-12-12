@@ -55,7 +55,10 @@ Messages repeat every 100 ms with fresh times.
 | CANCEL, CANCELLED | either | repeated until the other board answers |
 
 - The igniter comes on only after a CONFIRM that arrived before it was due. It counts
-  from the Valve Board's "igniter in x ms", so the boards need no equal clocks.
+  from the Valve Board's "igniter in x ms", so the boards need no equal clocks. That
+  time is fixed once the sequence goes to the control task; later copies of COMMAND
+  do not move it, so the times this board reports are the times it fires. The Valve
+  Board opens Pilot 5 s after the latest igniter time these reports allow.
 - Taking the CONFIRM sets the launch latch. A cancel before the igniter time removes
   it again, and every automatic Abort works.
 - The latch carries the Launch stamp (backup registers 24 and 25). After a restart of
