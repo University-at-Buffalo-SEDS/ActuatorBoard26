@@ -123,7 +123,9 @@ void launch_link_by_hand_locked(bool on)
     const uint32_t now = (uint32_t)tx_time_get();
     lx_ab_by_hand(&g_ab, on, now);
     if (on || g_ab.state == LX_AB_UNKNOWN || g_ab.over) return;
-    /* "Off" by hand ends the launch for both boards. */
+    /* "Off" by hand ends the launch for both boards, but never switches the automatic Aborts on after Pilot opened. */
+    const uint8_t pilot = lx_ab_pilot(&g_ab, now);
+    if (pilot == LX_PILOT_PAST) return;
     lx_ab_cancel(&g_ab, LX_IGNITER_OFF, now);
-    thread_comm_launch_drop_locked(g_ab.stamp);
+    if (pilot == LX_PILOT_CLOSED) thread_comm_launch_drop_locked(g_ab.stamp);
 }

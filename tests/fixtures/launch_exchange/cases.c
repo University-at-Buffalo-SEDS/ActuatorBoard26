@@ -69,5 +69,9 @@ int main(void)
         lx_ab_t a = {.boot = 2}; clean(); ran = LX_SINCE_NO; held = 1; seq = 100; lx_message_t m = {.kind = LX_CANCEL, .stamp = 90, .boot = 1, .outcome = LX_ENDED}; lx_ab_receive(&a, &B, &m, 10, &r); const int other = held;
         m.stamp = 100; m.outcome = LX_PILOT_OPENED; lx_ab_receive(&a, &B, &m, 20, &r); const int opened = held; m.outcome = LX_ENDED; lx_ab_receive(&a, &B, &m, 30, &r);
         check("7 cancel after a restart", other && opened && !held && r.kind == LX_CANCELLED && r.igniter == LX_IGNITER_UNKNOWN); }
+    { /* 8d: Pilot's time seen from AB, for igniter off by hand without VB */
+        lx_ab_t a = {.state = LX_AB_ARMED, .igniter_at = 5000};
+        check("8d Pilot's time seen from AB", lx_ab_pilot(&a, 9399) == LX_PILOT_CLOSED && lx_ab_pilot(&a, 9400) == LX_PILOT_MAYBE && lx_ab_pilot(&a, 10599) == LX_PILOT_MAYBE && lx_ab_pilot(&a, 10600) == LX_PILOT_PAST);
+        a.state = LX_AB_NEVER_ARMED; check("8d a launch that was never armed has no Pilot", lx_ab_pilot(&a, 10600) == LX_PILOT_CLOSED); }
     printf("%d failed\n", fails); return fails != 0;
 }

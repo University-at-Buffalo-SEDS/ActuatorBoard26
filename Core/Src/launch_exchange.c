@@ -236,6 +236,13 @@ void lx_ab_receive(lx_ab_t *a, const lx_ab_board_t *board, const lx_message_t *m
     ab_answer(a, kind, now, answer);
 }
 
+uint8_t lx_ab_pilot(const lx_ab_t *a, uint32_t now)
+{
+    /* This board's times are late by VB's message, at most LX_CLOCK_LIMIT_MS. */
+    if (a->state != LX_AB_ARMED || !reached(now, a->igniter_at + LX_PILOT_AFTER_IGNITER_MS - LX_PILOT_MARGIN_MS)) return LX_PILOT_CLOSED;
+    return reached(now, a->igniter_at + LX_PILOT_AFTER_IGNITER_MS + LX_PILOT_MARGIN_MS) ? LX_PILOT_PAST : LX_PILOT_MAYBE;
+}
+
 bool lx_ab_igniter_on(lx_ab_t *a, uint64_t stamp)
 {
     if (a->state != LX_AB_ARMED || a->over || a->stamp != stamp) return false;
