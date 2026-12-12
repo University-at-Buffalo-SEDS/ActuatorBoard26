@@ -58,6 +58,14 @@ static void disarm(void *context, uint64_t stamp)
     g_own_change = false;
 }
 
+static void end_sequence(void *context, uint64_t stamp)
+{
+    (void)context;
+    g_own_change = true;
+    (void)thread_comm_launch_stop_locked(stamp);
+    g_own_change = false;
+}
+
 static uint8_t since(void *context, uint64_t stamp, uint32_t *age)
 {
     const Call *c = context;
@@ -76,7 +84,7 @@ static void ended_locked(uint8_t cause)
 static void receive_locked(void *context)
 {
     Call *c = context;
-    const lx_ab_board_t board = {c, admit, arm, disarm, since};
+    const lx_ab_board_t board = {.context = c, .admit = admit, .arm = arm, .disarm = disarm, .stop = end_sequence, .since = since};
     if (g_ab.boot == 0U) g_ab.boot = c->boot;
     if (c->in->kind == LX_QUERY) { lx_ab_query(&g_ab, &board, c->in->stamp, c->now, c->out); return; }
     lx_ab_receive(&g_ab, &board, c->in, c->now, c->out);

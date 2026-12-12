@@ -63,6 +63,8 @@ uint8_t thread_comm_abort_cause_locked(void);
 void thread_comm_launch_stage_locked(uint64_t stamp, uint32_t igniter_at);
 uint8_t thread_comm_launch_held_locked(uint64_t stamp);
 /* Takes both back; may be called again. */
+/* Ends this launch's sequence; false for another launch. Drop also removes its mark. */
+uint8_t thread_comm_launch_stop_locked(uint64_t stamp);
 void thread_comm_launch_drop_locked(uint64_t stamp);
 uint8_t thread_comm_igniter_output_locked(void);
 /* Network FLIGHT_STATE (contract set (a)): Startup, Idle, Fill, Armed, Launch,

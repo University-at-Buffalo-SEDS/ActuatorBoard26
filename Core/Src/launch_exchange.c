@@ -83,10 +83,8 @@ void lx_vb_cancel(lx_vb_t *v, uint8_t reason, uint32_t now)
         vb_end(v, NULL, (uint8_t)(LX_BY_VB | reason), now);
 }
 
-void lx_vb_receive(lx_vb_t *v, const lx_message_t *m, uint32_t now, lx_message_t *answer)
+static void vb_receive(lx_vb_t *v, const lx_message_t *m, uint32_t now)
 {
-    memset(answer, 0, sizeof *answer);
-    if (m->kind == LX_CANCEL) *answer = (lx_message_t){.kind = LX_CANCELLED, .stamp = m->stamp, .boot = v->boot};
     if (v->outcome == LX_NONE || m->stamp != v->stamp ||
         (m->kind != LX_ACCEPTED && m->kind != LX_CONFIRMED && m->kind != LX_CANCEL && m->kind != LX_CANCELLED)) return;
     if (m->reason == LX_OTHER_VERSION) { if (vb_open(v)) vb_end(v, NULL, LX_BY_VB | LX_OTHER_VERSION, now); return; }
@@ -124,6 +122,14 @@ void lx_vb_receive(lx_vb_t *v, const lx_message_t *m, uint32_t now, lx_message_t
     if (m->kind == LX_ACCEPTED) return; /* a late copy from before the CONFIRM */
     if (m->ab_state == LX_AB_ARMED) v->outcome = LX_GO;
     else vb_end(v, m, m->reason != LX_OK ? m->reason : LX_BY_AB | LX_RESTARTED, now);
+}
+
+void lx_vb_receive(lx_vb_t *v, const lx_message_t *m, uint32_t now, lx_message_t *answer)
+{
+    memset(answer, 0, sizeof *answer);
+    vb_receive(v, m, now);
+    /* The answer says what became of Pilot, after this message. */
+    if (m->kind == LX_CANCEL) *answer = (lx_message_t){.kind = LX_CANCELLED, .outcome = m->stamp == v->stamp ? v->outcome : LX_NONE, .stamp = m->stamp, .boot = v->boot};
 }
 
 void lx_vb_service(lx_vb_t *v, uint32_t now, lx_message_t *out)
@@ -186,7 +192,13 @@ void lx_ab_receive(lx_ab_t *a, const lx_ab_board_t *board, const lx_message_t *m
 {
     memset(answer, 0, sizeof *answer);
     if (m->kind != LX_COMMAND && m->kind != LX_CONFIRM && m->kind != LX_CANCEL && m->kind != LX_CANCELLED) return;
-    if (m->kind == LX_CANCELLED) { if (m->stamp == a->stamp) a->tell = false; return; }
+    if (m->kind == LX_CANCELLED) {
+        if (a->state == LX_AB_UNKNOWN || m->stamp != a->stamp) return;
+        a->tell = false;
+        /* VB's word that Pilot never opened; otherwise the automatic Aborts stay off until the reset. */
+        if (a->over && (m->outcome == LX_DENIED || m->outcome == LX_ENDED)) board->disarm(board->context, a->stamp);
+        return;
+    }
     const uint8_t kind = m->kind == LX_COMMAND ? LX_ACCEPTED : m->kind == LX_CONFIRM ? LX_CONFIRMED : LX_CANCELLED;
     const bool known = a->state != LX_AB_UNKNOWN && m->stamp == a->stamp;
 
@@ -229,7 +241,8 @@ void lx_ab_receive(lx_ab_t *a, const lx_ab_board_t *board, const lx_message_t *m
         else return; /* not yet held by the control owner: VB asks again */
     }
     if (m->kind == LX_CANCEL) {
-        board->disarm(board->context, a->stamp);
+        /* After Pilot opened only the igniter ends; the mark stays until the reset. */
+        (m->outcome == LX_PILOT_OPENED ? board->stop : board->disarm)(board->context, a->stamp);
         if (!a->over) ab_end(a, m->reason);
         a->tell = false;
     }

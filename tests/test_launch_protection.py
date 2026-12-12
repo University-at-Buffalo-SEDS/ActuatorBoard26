@@ -99,6 +99,8 @@ int main(int argc, char **argv) {
     else if (CASE("hand_off_early")) { press(10000); state_launch(10001); go(17000); assert(fired); by_hand(CMD_IGNITER_OFF); assert(!launch_latch); }
     else if (CASE("hand_off_late")) { press(10000); state_launch(10001); go(22000); by_hand(CMD_IGNITER_OFF); assert(!(out & 1U)); go(23000); assert(g_ab.state == LX_AB_ARMED); live = 1; }
     else if (CASE("hand_off_at_pilot")) { press(10000); state_launch(10001); go(20100); assert(vb.outcome == LX_PILOT_OPENED); by_hand(CMD_IGNITER_OFF); assert(!(out & 1U)); live = 1; }
+    else if (CASE("vb_abort_late")) { press(10000); state_launch(10001); go(22000); lx_vb_cancel(&vb, LX_ABORT_OPERATOR, (uint32_t)now_ms); go(22100); assert(!(out & 1U)); live = 1; }
+    else if (CASE("ab_abort")) { press(10000); state_launch(10001); go(12000); assert(thread_comm_request_manual_abort() == TX_SUCCESS); go(13000); assert(!launch_latch); return 0; }
     else if (CASE("holdoff")) { /* AB's "armed" is lost; VB's cancel comes just after the igniter went off; the next Launch fires. */
         press(10000); state_launch(10001); while (!g_launch_sequence_active) go(now_ms + 10); deaf = silent = 1; go(25500); assert(fired == 1 && g_launch_sequence_holdoff_active); deaf = silent = 0;
         go(40000); assert(!launch_latch && vb.outcome == LX_ENDED); press(40000); go(52000); assert(fired == 2 && vb.outcome == LX_PILOT_OPENED); return 0; }
@@ -170,7 +172,7 @@ def build(cls, root=ROOT, link=None, note='thread_comm_note_link_heartbeat(now_m
 class LaunchProtectionTests(unittest.TestCase):
     FAILED = ('state_only', 'too_old', 'not_confirmed', 'vb_gone', 'vb_cancels', 'vb_cancels_late', 'reset_waiting',
               'hand_on_fault', 'hand_off_early')
-    THROUGH = ('confirmed', 'reset_confirmed', 'hand_off_late', 'hand_off_at_pilot')
+    THROUGH = ('confirmed', 'reset_confirmed', 'hand_off_late', 'hand_off_at_pilot', 'vb_abort_late')
     CAUSES = ('pressure', 'station', 'link', 'close')
 
     @classmethod
@@ -197,6 +199,9 @@ class LaunchProtectionTests(unittest.TestCase):
         for case in ('holdoff', 'not_started'):
             with self.subTest(case):
                 subprocess.run([str(self.exe), case, '6', 'pressure'], check=True)
+
+    def test_an_abort_before_pilot_removes_the_latch(self):
+        subprocess.run([str(self.exe), 'ab_abort', '6', 'pressure'], check=True)
 
     def test_a_confirmed_launch_never_aborts_by_itself(self):
         self.each(self.THROUGH)

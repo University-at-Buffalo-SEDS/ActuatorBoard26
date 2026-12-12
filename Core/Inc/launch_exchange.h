@@ -104,6 +104,7 @@ typedef struct {
     lx_admit_t admit;
     bool (*arm)(void *context, uint64_t stamp, uint32_t igniter_at);
     void (*disarm)(void *context, uint64_t stamp);
+    void (*stop)(void *context, uint64_t stamp); /* disarm, but the automatic Aborts stay off */
     uint8_t (*since)(void *context, uint64_t stamp, uint32_t *age);
 } lx_ab_board_t;
 

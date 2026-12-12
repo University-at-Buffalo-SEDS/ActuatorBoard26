@@ -1009,16 +1009,20 @@ uint8_t thread_comm_launch_held_locked(uint64_t stamp)
 {
     return g_accepted_launch.phase == LAUNCH_RUNNING && g_accepted_launch.owner.source_utc == stamp && launch_record_live_locked();
 }
+uint8_t thread_comm_launch_stop_locked(uint64_t stamp)
+{
+    if (g_accepted_launch.phase == LAUNCH_NONE) return 1U;
+    if (g_accepted_launch.owner.source_utc != stamp) return 0U;
+    if (g_accepted_launch.phase != LAUNCH_COMPLETED) {
+        g_launch_stop();
+        atomic_store_explicit(&g_link_close_report, 1U, memory_order_release);
+    }
+    launch_revoke_locked();
+    return 1U;
+}
 void thread_comm_launch_drop_locked(uint64_t stamp)
 {
-    if (g_accepted_launch.phase != LAUNCH_NONE) {
-        if (g_accepted_launch.owner.source_utc != stamp) return;
-        if (g_accepted_launch.phase != LAUNCH_COMPLETED) {
-            g_launch_stop();
-            atomic_store_explicit(&g_link_close_report, 1U, memory_order_release);
-        }
-        launch_revoke_locked();
-    }
+    if (!thread_comm_launch_stop_locked(stamp)) return;
     /* Never the mark of another launch. One from before a restart carries its stamp. */
     if (g_launch_mark_owned || (stamp != 0U && board_launch_latch_stamp() == stamp)) {
         g_launch_mark_owned = 0U;

@@ -68,6 +68,9 @@ Messages repeat every 100 ms with fresh times.
   went off, also during the 1.5 s before the next sequence may start.
 - Any stop on this board (Abort, igniter off by hand) ends the Launch and is sent to
   the Valve Board, which then keeps Pilot closed. Silence after "armed" stops nothing.
+- CANCELLED says whether Pilot opened. If it stayed closed the latch is removed. Once
+  Pilot opened, a CANCEL only switches the igniter off; the latch stays until
+  `Reset all boards`.
 - Igniter off by hand close to or after Pilot's time switches the igniter off but
   leaves the automatic aborts off: from 0.1 s plus the clock limit before Pilot's time
   the latch stays, and once Pilot's time has surely passed nothing is sent to the
