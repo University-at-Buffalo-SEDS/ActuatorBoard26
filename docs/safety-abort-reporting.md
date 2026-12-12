@@ -52,7 +52,7 @@ Messages repeat every 100 ms with fresh times.
 | ACCEPTED | Actuator Board | accepted and igniter in y ms, or refused with a reason |
 | CONFIRM | Valve Board | repeated until Pilot is due |
 | CONFIRMED | Actuator Board | its state: armed, or why not |
-| CONFIRMED with FIRED | Actuator Board | its sequence switched the igniter on for this Launch; sent at once, again only after SEDSnet gave up delivering it |
+| CONFIRMED with FIRED | Actuator Board | its sequence switched the igniter on for this Launch; sent at once with how late the igniter came, again only after SEDSnet gave up delivering it, until Pilot's latest time |
 | REPORT with FIRED_SEEN | Valve Board | it has "fired"; also in every later CONFIRM. The Actuator Board stops telling |
 | CANCEL, CANCELLED | either | repeated until the other board answers |
 
@@ -63,11 +63,15 @@ Messages repeat every 100 ms with fresh times.
   Board opens Pilot 5 s after the latest igniter time these reports allow, and only
   after this board said "fired".
 - "Fired": when the sequence switches the igniter on, this board tells the Valve Board
-  at once (CONFIRMED with flag FIRED; the igniter by hand never counts). SEDSnet's
-  reliable delivery carries it; this board sends it again only 300 ms after that
-  delivery ended without the Valve Board's word (FIRED_SEEN, in a REPORT or in every
-  later CONFIRM), and stops at that word. Without "fired" by 10.5 s after the press the
-  Valve Board keeps Pilot closed and cancels, which switches the igniter off.
+  at once (CONFIRMED with flag FIRED and how many ms after its time the igniter went on;
+  the igniter by hand never counts). SEDSnet's reliable delivery carries it; this board
+  sends it again only when SEDSnet gave up delivering its last exchange message (it left
+  the pending list after its last retry), never after one that was delivered, and stops
+  at the Valve Board's word (FIRED_SEEN, in a REPORT or in every later CONFIRM) or at
+  Pilot's latest time (5.65 s after its igniter time). Without "fired" by 10.5 s after
+  the press the Valve Board keeps Pilot closed and cancels, which switches the igniter off.
+- 10 s after its igniter time a launch is over for good on this board: igniter on and off
+  by hand work as normal again and a new Launch is taken, however long the board runs.
 - Taking the CONFIRM sets the launch latch. A cancel before the igniter time removes
   it again, and every automatic Abort works.
 - The latch carries the Launch stamp (backup registers 24 and 25). After a restart of

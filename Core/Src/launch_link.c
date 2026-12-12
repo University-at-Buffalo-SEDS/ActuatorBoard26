@@ -17,7 +17,7 @@ typedef struct {
     lx_message_t *out;
     int64_t age;
     uint32_t boot, now;
-    bool delivering;
+    bool gave_up;
 } Call;
 
 static bool ran_since(const Call *c) { return c->age != LAUNCH_LINK_AGE_UNKNOWN && c->age < (int64_t)c->now - START_MARGIN_MS; }
@@ -106,7 +106,7 @@ static void service_locked(void *context)
         c->in = NULL;
         if (c->out->kind != 0U) return;
     }
-    g_ab.delivering = c->delivering;
+    g_ab.gave_up = c->gave_up;
     lx_ab_service(&g_ab, c->now, c->out);
 }
 
@@ -119,9 +119,9 @@ bool launch_link_receive(const lx_message_t *m, int64_t age, uint32_t boot, uint
     return thread_comm_launch_visit(receive_locked, &c) != 0U;
 }
 
-bool launch_link_service(uint32_t now, bool delivering, lx_message_t *out)
+bool launch_link_service(uint32_t now, bool gave_up, lx_message_t *out)
 {
-    Call c = {NULL, out, LAUNCH_LINK_AGE_UNKNOWN, 0U, now, delivering};
+    Call c = {NULL, out, LAUNCH_LINK_AGE_UNKNOWN, 0U, now, gave_up};
     memset(out, 0, sizeof *out);
     return thread_comm_launch_visit(service_locked, &c) != 0U;
 }
@@ -141,7 +141,7 @@ bool launch_link_igniter_on_locked(uint64_t stamp)
         disarm(NULL, stamp);
         return false;
     }
-    return lx_ab_igniter_on(&g_ab, stamp);
+    return lx_ab_igniter_on(&g_ab, stamp, now);
 }
 
 void launch_link_by_hand_locked(bool on)

@@ -30,18 +30,34 @@ void launch_network_handle(const SedsPacketView *packet)
     g_inbox[g_waiting++].at = (uint32_t)tx_time_get();
 }
 
-/* SEDSnet still delivers an exchange message of this board; with end, that delivery is ended. */
-static bool delivering(bool end)
+/* This board's exchange message in SEDSnet's delivery: its id and retries as last seen. Owned by the router lock. */
+static struct { uint64_t id; uint32_t retries; bool seen; } g_sending;
+
+/* Ends the delivery of this board's exchange messages (a newer one replaces them). */
+static void end_delivery(void)
 {
     SedsReliablePendingRow rows[8];
-    bool found = false;
+    const int32_t total = seds_router_copy_reliable_pending(g_router.r, 0U, rows, 8U);
+    for (int32_t i = 0; i < total && i < 8; ++i)
+        if (rows[i].data_type == SEDS_DT_LAUNCH_EXCHANGE) (void)seds_router_complete_reliable(g_router.r, rows[i].packet_id);
+    g_sending.seen = false;
+}
+
+/* True once, when SEDSnet gave up delivering this board's last exchange message: it left the pending list after its
+ * last retry. One that left before (delivered) is no reason to send again. */
+static bool delivery_gave_up(void)
+{
+    SedsReliablePendingRow rows[8];
+    SedsRuntimeTuningConfig tuning;
     const int32_t total = seds_router_copy_reliable_pending(g_router.r, 0U, rows, 8U);
     for (int32_t i = 0; i < total && i < 8; ++i)
         if (rows[i].data_type == SEDS_DT_LAUNCH_EXCHANGE) {
-            found = true;
-            if (end) (void)seds_router_complete_reliable(g_router.r, rows[i].packet_id);
+            g_sending.id = rows[i].packet_id; g_sending.retries = rows[i].retries; g_sending.seen = true;
+            return false;
         }
-    return found;
+    if (!g_sending.seen) return false;
+    g_sending.seen = false;
+    return seds_get_runtime_tuning_config(&tuning) == SEDS_OK && g_sending.retries >= tuning.reliable_max_retries;
 }
 
 /* Replaces this board's earlier message, so that no repeated copy carries old times. */
@@ -50,7 +66,7 @@ static void send(const lx_message_t *m)
     static const uint32_t receiver = SEDS_EP_VALVE_BOARD;
     uint8_t payload[LX_SIZE];
     if (m->kind == 0U) return;
-    (void)delivering(true);
+    end_delivery();
     lx_encode(m, payload);
     SedsPacketView packet = {
         .ty = SEDS_DT_LAUNCH_EXCHANGE, .data_size = LX_SIZE,
@@ -85,7 +101,7 @@ void launch_network_service(void)
             memmove(&g_inbox[0], &g_inbox[1], --g_waiting * sizeof g_inbox[0]);
             send(&out);
         }
-        if (launch_link_service((uint32_t)tx_time_get(), delivering(false), &out)) send(&out);
+        if (launch_link_service((uint32_t)tx_time_get(), delivery_gave_up(), &out)) send(&out);
     }
     (void)telemetry_router_leave();
 }
