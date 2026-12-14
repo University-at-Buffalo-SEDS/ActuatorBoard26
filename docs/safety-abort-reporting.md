@@ -45,6 +45,11 @@ after a Launch does not stop it.
 The Valve Board and the Actuator Board agree on a Launch before anything fires
 (`LAUNCH_EXCHANGE`, 24 bytes, `launch_exchange.h`; the same file on both boards).
 Messages repeat every 100 ms with fresh times.
+Messages from any sender other than the Valve Board are dropped. The sender is matched by
+station identity (`seds_router_sender_matches_station`): the name "VB", or on a compact
+(CAN) link its wire identity "@addr:<n>" ("@addr:3852079518" for "VB"). A learned
+address decides alone; an identity another known name also has matches nothing, so the
+exchange stops and the Launch is denied (`tests/test_launch_sender_identity.py`).
 
 | Message | From | Content |
 |---|---|---|
