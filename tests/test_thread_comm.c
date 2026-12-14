@@ -19,6 +19,11 @@ void board_launch_latch_set(void) { retained_launch=1U; }
 uint8_t board_launch_latch_set_verified(void) { board_launch_latch_set(); return 1U; }
 uint8_t board_launch_latch_is_set(void) { return retained_launch; }
 uint8_t board_launch_latch_was_verified(void){ return retained_launch; }
+/* RAM model of the backup-register launch stamp and clear in board_abort_latch.c. */
+static uint64_t retained_launch_stamp;
+void board_launch_latch_note(uint64_t stamp) { retained_launch_stamp = stamp; }
+uint64_t board_launch_latch_stamp(void) { return retained_launch ? retained_launch_stamp : 0U; }
+uint8_t board_launch_latch_clear(void) { retained_launch = 0U; retained_launch_stamp = 0U; return 1U; }
 
 void board_abort_latch_set(void) { retained_abort=1U; }
 uint8_t board_abort_latch_prepare_recovery(void) { retained_abort=1U; return 1U; }
