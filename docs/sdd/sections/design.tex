@@ -1,0 +1,33 @@
+\sheet{actuator}{Fill system / ActuatorBoard26 / STM32G491}{Actuator feedback and status}
+The Safety task starts a single scan of three 12-bit ADC1 channels. Each rank produces one count. The task waits for completion and then sleeps 50 ticks. With a prompt conversion, that is about 20 scans/s and 60 individual results/s across the three ranks. A timeout adds to the period.
+\fig{actuator}{The completion callback timestamps the third rank and publishes a complete frame to the waiting task. A later telemetry pass reads the cached sample.}
+\begin{tbl}{L{31mm}ccY}
+\taskhead
+Telemetry & 5 & 16 & Service CAN, SEDSnet and reports. Dispatch received messages through \id{thread_comm}. Normal loop sleeps one tick.\\
+Safety & 6 & 4 & Own the three-rank scan and completion semaphore. Poll the temperature and reference when the converter is free.\\
+Main & 6 & 14 & Consume requests, service the motion driver and report actual driver state. Normal loop sleeps one tick.\\
+\end{tbl}
+\topic{Three separate kinds of evidence}
+\textbf{Scan.} ADC1 channels 1, 2 and 3 run in that order with software start. Only a complete, owned DMA frame can advance the cached sense sequence. A regular scan and the internal temperature/reference measurement share ADC1. The latter has a five-second gate. ADC2 initialization alone establishes no additional sample rate.
+
+\textbf{Sense report.} \id{AB_IGNITER_SENSE} has a 200~ms gate. Its twelve 32-bit words include boot identity, sequence, sample uptime, raw count, reference and age fields. Compare boot and sequence before treating a later report as a new sample. Hardware profile 1 supports raw counts and, with a valid reference, signal voltage. Calibrated current is unavailable.
+
+\textbf{Driver status.} A 16-entry command ring separates network callbacks from Main. Its mutexes use priority inheritance. \id{UMBILICAL_STATUS} carries a two-byte driver-state report with ordered delivery. A network acknowledgement alone establishes neither driver state nor mechanical position.
+\note{Two report rates}{The current-sense report can refresh five times per second. Periodic driver status uses a separate 500 ms gate, with additional reports following state changes. Count each type separately.}
+\evidence{\id{main.c}, \id{safety_task.c}, \id{igniter_sense.c}, \id{board_temperature.c}, \id{main_task.c}, \id{fill_settings.c}, \id{thread_comm.c} and \id{telemetry_thread.c}.}
+\sheet{detail}{ActuatorBoard26 / Data handling}{Reading a feedback sample}
+Ranks 1 and 2 populate \id{n20_adc} and \id{n2_adc}. Rank 3 is the PA2 igniter signal. The completion callback snapshots this last count with its capture time before waking the waiting worker.
+\fig{handoff}{Sense telemetry can expose a stale or faulted value. Check the flags before deriving a voltage.}
+\begin{tbl}{L{37mm}Y}
+\thd{32-bit words}&\thd{AB\_IGNITER\_SENSE version 1, zero-based}\\\midrule
+0--1 & Version and flags. Bits 0 through 4 indicate sample valid, reference valid, saturation, unsupported calibrated current and ADC fault.\\
+2--4 & Boot identity low and high, then accepted scan sequence.\\
+5--7 & Sample uptime low and high, then the raw 12-bit ADC count.\\
+8--11 & VDDA in mV, sample age in ms, reference age in ms and hardware profile.\\
+\end{tbl}
+\topic{Freshness and recovery}
+The sample-age limit is 250 ms. The reference can be up to 6 s old. With valid, unsaturated input and valid reference, signal volts equal \(\mathrm{count}\times\mathrm{VDDA}_{mV}/4095000\). The fitted profile reports that calibrated current is unsupported.
+
+On timeout or error the owner invalidates the transfer before stopping regular DMA. A new scan requires an idle converter, cleared pending state and a drained completion semaphore. If recovery fails, the value stays unavailable.
+\note{Trace check}{Check the boot identity and sequence first. A later receive time for a repeated sample does not make the signal newer. Neither count nor voltage confirms continuity or movement.}
+\evidence{\id{safety_task.c}, \id{igniter_sense.c/.h}, \id{board_temperature.c} and \id{docs/igniter-sense.md}.}

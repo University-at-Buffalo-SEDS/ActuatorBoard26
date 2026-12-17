@@ -1,0 +1,24 @@
+\phantomsection\label{guide}\pdfbookmark[0]{Rates and contents}{reading}
+\eyebrow{Fill system / Firmware reference}
+{\sffamily\bfseries\LARGE ActuatorBoard26 at a glance\par}
+ActuatorBoard26 handles driver requests and monitors three analog feedback signals. Keep the ADC sample sequence, sense report and driver response separate when reading a trace.
+\topic{Timing at a glance}
+\begin{tbl}{L{41mm}L{38mm}Y}
+\thd{Signal or service}&\thd{Nominal timing}&\thd{How to interpret it}\\\midrule
+ADC1 regular group & About 20 scans/s & Three ranks per trigger, about 60 results/s in aggregate with prompt completion.\\
+DMA completion & Per scan & Wait up to 50 ticks, then a separate 50-tick loop sleep. Recovery can add time.\\
+Internal reference & 5 s gate & ADC1 is shared with temperature and reference reads between regular scans.\\
+Sense report & Up to 5 Hz & 200 ms gate on a cached rank-3 sample.\\
+Driver feedback & 2 Hz periodic & Additional reports follow changes to driver state.\\
+\end{tbl}
+\note{Reading the rates}{A 200 ms report window can span roughly four scans. A repeated sequence refers to the same accepted sample. Use the boot identity to detect a reset.}
+\topic{Contents}
+\begin{tbl}{L{38mm}Yr}
+\thd{Section}&\thd{Question}&\thd{Page}\\\midrule
+\nav{actuator}{ThreadX tasks}{Who owns the scan, command queue and driver?}
+\nav{detail}{Signal validity}{Which words establish freshness and voltage?}
+\nav{net}{SEDSnet}{Which messages enter or leave the board?}
+\nav{checks}{Diagnostics}{Which counters and tests isolate a gap?}
+\end{tbl}
+ThreadX runs at 1000 ticks/s. Lower priority numbers run first. Stack sizes are allocations. A sleep starts after the preceding work, so a loop can take longer than its sleep.
+\evidence{\id{ActuatorBoard26} at \id{f2e1b5845267} on \id{dev}. Values are derived from this firmware revision. Hardware timing remains unmeasured.}

@@ -1,0 +1,12 @@
+\begin{tikzpicture}
+\node[src,minimum width=4.35cm] (s) at (-5.45,0) {\textbf{Safety task}\\Start one ADC1 scan};
+\node[buff,minimum width=3.95cm] (d) at (0,0) {DMA buffer\\Three 16-bit entries};
+\node[box,minimum width=4.35cm] (cb) at (5.45,0) {\textbf{Completion ISR}\\Check and copy frame};
+\node[sinkbox,minimum width=4.35cm] (take) at (-5.45,-2.15) {Consume latest frame\\Sleep 50 ms};
+\node[box,minimum width=3.95cm] (sem) at (0,-2.15) {Completion\\semaphore};
+\node[sinkbox,minimum width=4.35cm] (pub) at (5.45,-2.15) {Sense report\\Up to 5/s};
+\draw[lead] (s)--(d);\draw[lead] (d)--(cb);
+\draw[lead] (cb.south west) -- (sem.north east);
+\draw[lead] (sem)--(take);\draw[lead] (take)--(s);
+\draw[lead] (cb)--node[tag,right]{cache}(pub);
+\end{tikzpicture}

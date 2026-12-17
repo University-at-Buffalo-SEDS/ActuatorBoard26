@@ -1,5 +1,7 @@
 # ActuatorBoard26 firmware
 
+**Firmware design** · [SDD (PDF)](docs/ActuatorBoard26-SDD.pdf) · [Editable source](docs/sdd/README.md) · [Overleaf ZIP](docs/ActuatorBoard26-SDD-Overleaf.zip)
+
 Valve confirmations (`UMBILICAL_STATUS`) request reliable ordered delivery. Deploy
 the matching schema on GroundStation and gateway/router firmware as well; older
 schemas used unordered delivery. Confirmation reports the actual driver state,
