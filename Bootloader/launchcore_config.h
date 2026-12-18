@@ -16,3 +16,22 @@
 #ifndef ACTUATOR_RECOVERY_LISTEN_WINDOW
 #define ACTUATOR_RECOVERY_LISTEN_WINDOW 0
 #endif
+
+/* Thermal protection (LaunchCore docs/thermal.md, STM32G4 driver): the
+ * bootloader slows the chip from 90 C, holds it at or below 100 C and speeds
+ * up again at or below 85 C, with pause steps only (no clock change: HCLK also
+ * clocks UART4, the recovery link). At 115 C it powers down: marker in
+ * TAMP->BKP23R, Standby, the IWDG restarts it about every 4 s, and it goes
+ * straight back down while still at or above 105 C. Boots and installs are
+ * never deferred. A pause masks interrupts for up to 200 ms; the polled
+ * UART4 recovery link may then need a host retry while the chip is that hot. */
+#ifndef LAUNCHCORE_THERMAL
+#define LAUNCHCORE_THERMAL 1
+#endif
+#define LAUNCHCORE_THERMAL_POWER_DOWN 1
+#define LAUNCHCORE_THERMAL_CLOCK_STEPS 1u
+#define LAUNCHCORE_THERMAL_HOT_DC 900
+#define LAUNCHCORE_THERMAL_LIMIT_DC 1000
+#define LAUNCHCORE_THERMAL_COOL_DC 850
+#define LAUNCHCORE_THERMAL_CRITICAL_DC 1150
+#define LAUNCHCORE_THERMAL_RESTART_DC 1050

@@ -63,7 +63,7 @@ if(NOT DEFINED SEDS_DEPS_DIR)
     set(SEDS_DEPS_DIR "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH
         "Persistent cache of fetched dependency sources (SEDSnet, LaunchCore)")
 endif()
-set(_launchcore_tag 32f52fafe88bad91f0884d6c53d6cfe482ee433a)
+set(_launchcore_tag 943eb9bbe753664aec97c435d9e835e9876902c1)
 set(_launchcore_cache "${SEDS_DEPS_DIR}/launchcore-${_launchcore_tag}")
 if(NOT FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE AND EXISTS "${_launchcore_cache}/cmake/launchcore_stm32.cmake")
     set(FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE "${_launchcore_cache}")
@@ -71,7 +71,7 @@ endif()
 FetchContent_Declare(
     sedslaunchcore
     GIT_REPOSITORY https://github.com/University-at-Buffalo-SEDS/SEDSLaunchCore.git
-    GIT_TAG 32f52fafe88bad91f0884d6c53d6cfe482ee433a
+    GIT_TAG 943eb9bbe753664aec97c435d9e835e9876902c1
     SOURCE_DIR "${_launchcore_cache}"
     GIT_SHALLOW FALSE
 )
@@ -374,6 +374,15 @@ set(LAUNCHCORE_CORE_SOURCES
 list(TRANSFORM LAUNCHCORE_CORE_SOURCES
      PREPEND "${sedslaunchcore_SOURCE_DIR}/bootloader/src/")
 
+# The bootloader's thermal protection needs LaunchCore's STM32G4 driver
+# (LaunchCore 3.4.0 or newer).
+set(ACTUATOR_G4_THERMAL_SOURCE
+    "${sedslaunchcore_SOURCE_DIR}/bootloader/drivers/stm32g4/stm32g4_thermal.c")
+if(NOT EXISTS "${ACTUATOR_G4_THERMAL_SOURCE}")
+    message(FATAL_ERROR "LaunchCore at ${sedslaunchcore_SOURCE_DIR} has no STM32G4 thermal driver "
+        "(bootloader/drivers/stm32g4/stm32g4_thermal.c): the actuator board bootloader needs a newer LaunchCore")
+endif()
+
 add_executable(ActuationBoardBootloader
     ${LAUNCHCORE_CORE_SOURCES}
     "${LAUNCHCORE_CRC32_SOURCE}"
@@ -387,6 +396,10 @@ add_executable(ActuationBoardBootloader
     "${CMAKE_SOURCE_DIR}/Bootloader/recovery_transport.c"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/storage.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/storage_internal_flash.c"
+    # Thermal protection (Bootloader/launchcore_config.h, LaunchCore docs/thermal.md).
+    "${sedslaunchcore_SOURCE_DIR}/bootloader/src/thermal.c"
+    "${sedslaunchcore_SOURCE_DIR}/bootloader/src/thermal_boot.c"
+    "${ACTUATOR_G4_THERMAL_SOURCE}"
     "${CMAKE_SOURCE_DIR}/Core/Src/system_stm32g4xx.c"
     "${CMAKE_SOURCE_DIR}/Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_flash.c"
     "${CMAKE_SOURCE_DIR}/Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_flash_ex.c"
@@ -408,6 +421,7 @@ target_compile_definitions(ActuationBoardBootloader PRIVATE
     USE_HAL_DRIVER
     STM32G491xx
     LAUNCHCORE_CONFIG_FILE="launchcore_config.h"
+    LAUNCHCORE_STM32G4_HW=1
     ACTUATOR_RECOVERY_LISTEN_WINDOW=$<BOOL:${ACTUATOR_RECOVERY_LISTEN_WINDOW}>
     # The bootloader's storage driver may write the provisioning page.
     ACTUATOR_STORAGE_WRITES_PROVISION=1

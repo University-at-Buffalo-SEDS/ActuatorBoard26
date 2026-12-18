@@ -4,7 +4,10 @@
  * LaunchCore's recovery_lcrp.c: UART4/TIM2 setup, one-poll receive with error
  * clearing, transmit, TC flush, the TIM2 millisecond clock, the platform
  * hooks, teardown before the application jump, and the recovery entry policy.
- * Built twice: default and -DACTUATOR_RECOVERY_LISTEN_WINDOW=1.
+ * Built twice: default and -DACTUATOR_RECOVERY_LISTEN_WINDOW=1. With
+ * LAUNCHCORE_THERMAL (Bootloader/launchcore_config.h; off when the LaunchCore
+ * in use has no STM32G4 thermal driver yet) also the thermal hooks, against
+ * stubs of the driver and governor.
  */
 #include "board_recovery_link.h"
 #include "launchcore/platform.h"
@@ -38,6 +41,48 @@ bool launchcore_lcrp_listen_after_reset(void)
     ++listen_calls;
     return true;
 }
+
+#if LAUNCHCORE_THERMAL
+#include "launchcore/drivers/stm32g4_thermal.h"
+#include "launchcore/thermal.h"
+static unsigned thermal_polls, adc_stops, power_downs;
+static uint32_t paused_ms;
+static bool marker = true;
+void launchcore_thermal_boot_poll(void) { ++thermal_polls; }
+int16_t launchcore_stm32g4_adc_read_dc(void) { return 873; }
+void launchcore_stm32g4_adc_stop(void) { ++adc_stops; }
+void launchcore_stm32g4_pause_ms(uint32_t ms, void (*feed_watchdog)(void))
+{
+    paused_ms += ms;
+    feed_watchdog();
+}
+bool launchcore_stm32g4_take_thermal_marker(void)
+{
+    const bool m = marker;
+    marker = false;
+    return m;
+}
+void launchcore_stm32g4_thermal_power_down(void) { ++power_downs; }
+
+/* The hooks LaunchCore's thermal_boot.c calls, over the G4 driver. */
+static void check_thermal_hooks(void)
+{
+    assert(platform_thermal_read_dc() == 873);
+    platform_thermal_set_clock_step(0u); /* one clock step: nothing to do */
+    /* Pauses feed the IWDG directly, never re-entering the governor, and the
+     * millisecond clock counts the time slept (the DWT stops in WFI). */
+    const uint32_t before = platform_thermal_millis();
+    const unsigned polls = thermal_polls;
+    fake_iwdg.KR = 0u;
+    platform_thermal_pause_ms(7u);
+    assert(paused_ms == 7u && fake_iwdg.KR == 0xAAAAu && thermal_polls == polls);
+    assert(platform_thermal_millis() - before == 7u);
+    assert(platform_thermal_take_shutdown_marker() && !platform_thermal_take_shutdown_marker());
+    platform_thermal_power_down();
+    assert(power_downs == 1u);
+    /* The board powers down whenever critical (weak default kept). */
+}
+#endif
 
 #define PIN_MODE(reg, pin) (((reg) >> ((pin) * 2u)) & 3u)
 #define AF_HIGH(reg, pin) (((reg) >> (((pin) - 8u) * 4u)) & 0xFu)
@@ -114,6 +159,13 @@ int main(void)
     port->flush();
     port->feed_watchdog();
     assert(fake_iwdg.KR == 0xAAAAu);
+#if LAUNCHCORE_THERMAL
+    /* Feeding the watchdog also runs the governor (long erase/write work). */
+    const unsigned polls = thermal_polls;
+    platform_feed_watchdog();
+    assert(thermal_polls == polls + 1u);
+    check_thermal_hooks();
+#endif
 
     /* Recovery entry: metadata request / no image only, unless the listen
      * window is built in. */
@@ -133,6 +185,9 @@ int main(void)
     assert(PIN_MODE(fake_gpioc.MODER, 4u) == 0u);
     assert(AF_HIGH(fake_gpioc.AFR[1], 10u) == 0u && AF_HIGH(fake_gpioc.AFR[1], 11u) == 0u);
     assert(AF_HIGH(fake_gpioc.AFR[1], 9u) == 7u);
+#if LAUNCHCORE_THERMAL
+    assert(adc_stops == 1u); /* ADC12 back to reset state for the application */
+#endif
     /* A boot that never opened the link (or a second deinit) touches nothing. */
     fake_rcc.APB1ENR1 = 0xFFFFFFFFu;
     platform_deinit_before_jump();

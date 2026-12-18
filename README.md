@@ -11,7 +11,7 @@ SEDSNet 4.0.31 uses final-destination ACKs to gate ordered streams across
 shared CAN and Gateway; retries preserve order without hop-level CAN sequencing.
 
 This firmware targets the STM32G491 and builds as a SEDS LaunchCore factory
-image. CMake fetches rolling SEDSNet `main` and LaunchCore 3.3 (pinned commit) during
+image. CMake fetches rolling SEDSNet `main` and LaunchCore 3.4 (pinned commit) during
 configure; no Git submodules are required.
 
 The bootloader is a LaunchCore 3.0 signing bootloader: it installs and runs
@@ -20,6 +20,19 @@ only images signed with the team key (`keys/seds-signing.pub`), so
 `--no-sign` builds a bench bootloader instead. See
 [docs/launchcore-security.md](docs/launchcore-security.md) for the layout,
 signing, provisioning and the flash profile.
+
+Bootloader thermal protection (LaunchCore `docs/thermal.md`, STM32G4 driver,
+LaunchCore 3.4.0 or newer): the bootloader reads the ADC1 temperature sensor with the factory
+calibration, corrected for the real VDDA with VREFINT, and from 90 C slows down
+by pausing the CPU (limit 100 C, faster again at or below 85 C). It never
+changes the clock, which also drives UART4 (recovery) and FDCAN. At 115 C it writes a marker to
+`TAMP->BKP23R` and enters Standby; the IWDG restarts it about every 4 s, and
+while the chip is still at or above 105 C it goes straight back to Standby.
+Boots and installs are never deferred: an install cut off this way resumes
+after the restart. Before the jump the ADC is returned to reset state for the
+application's own setup. Options: `Bootloader/launchcore_config.h`. The
+STM32G491RET6 (temperature suffix 6) has a maximum junction temperature of
+105 C, below the 115 C power-down point.
 
 LaunchCore generates both GNU linker scripts directly from
 `Bootloader/board_config.h`. Named linker regions distinguish bootloader and
