@@ -63,7 +63,7 @@ if(NOT DEFINED SEDS_DEPS_DIR)
     set(SEDS_DEPS_DIR "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH
         "Persistent cache of fetched dependency sources (SEDSnet, LaunchCore)")
 endif()
-set(_launchcore_tag 25c571639edf8e2db5d918ff8e57a65c430ed6d8)
+set(_launchcore_tag 69fe9be82cec8ddd6e66264106b77365d0d78ae1)
 set(_launchcore_cache "${SEDS_DEPS_DIR}/launchcore-${_launchcore_tag}")
 if(NOT FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE AND EXISTS "${_launchcore_cache}/cmake/launchcore_stm32.cmake")
     set(FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE "${_launchcore_cache}")
@@ -71,7 +71,7 @@ endif()
 FetchContent_Declare(
     sedslaunchcore
     GIT_REPOSITORY https://github.com/University-at-Buffalo-SEDS/SEDSLaunchCore.git
-    GIT_TAG 25c571639edf8e2db5d918ff8e57a65c430ed6d8
+    GIT_TAG 69fe9be82cec8ddd6e66264106b77365d0d78ae1
     SOURCE_DIR "${_launchcore_cache}"
     GIT_SHALLOW FALSE
 )
@@ -235,7 +235,10 @@ set(LAUNCHCORE_APP_RUNTIME_SOURCES
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/storage.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/storage_internal_flash.c")
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${LAUNCHCORE_APP_RUNTIME_SOURCES})
-target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE LAUNCHCORE_SIGNING=${LAUNCHCORE_SIGNING_VALUE})
+# The bootloader's LaunchCore options (Bootloader/launchcore_config.h) also
+# apply to the LaunchCore sources built into the application.
+target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE LAUNCHCORE_SIGNING=${LAUNCHCORE_SIGNING_VALUE}
+    LAUNCHCORE_CONFIG_FILE="launchcore_config.h")
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     "${CMAKE_SOURCE_DIR}/Bootloader"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/include"
@@ -393,7 +396,7 @@ list(TRANSFORM LAUNCHCORE_CORE_SOURCES
      PREPEND "${sedslaunchcore_SOURCE_DIR}/bootloader/src/")
 
 # The bootloader's thermal protection needs LaunchCore's STM32G4 driver
-# (added in LaunchCore 3.4.0; the pin is 3.5.0).
+# (added in LaunchCore 3.4.0; the pin is 4.0.0).
 set(ACTUATOR_G4_THERMAL_SOURCE
     "${sedslaunchcore_SOURCE_DIR}/bootloader/drivers/stm32g4/stm32g4_thermal.c")
 if(NOT EXISTS "${ACTUATOR_G4_THERMAL_SOURCE}")

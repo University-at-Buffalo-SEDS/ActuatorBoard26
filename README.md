@@ -11,8 +11,15 @@ SEDSNet 4.0.31 uses final-destination ACKs to gate ordered streams across
 shared CAN and Gateway; retries preserve order without hop-level CAN sequencing.
 
 This firmware targets the STM32G491 and builds as a SEDS LaunchCore factory
-image. CMake fetches rolling SEDSNet `main` and LaunchCore 3.5 (pinned commit) during
+image. CMake fetches rolling SEDSNet `main` and LaunchCore 4.0.0 (pinned commit `69fe9be`) during
 configure; no Git submodules are required.
+
+The board keeps one bootloader (`LAUNCHCORE_BOOTLOADER_COPIES 0` in
+`Bootloader/launchcore_config.h`, which the application's LaunchCore sources
+include too): two copies and a first stage would need about 60 KiB, more than
+the 32 KiB bootloader region. The bootloader version is 2 (boards before
+LaunchCore 4 report 1). The application updates over the air by delta only; a
+new bootloader needs a wired factory flash.
 
 The bootloader is a LaunchCore 3.0 signing bootloader: it installs and runs
 only images signed with the team key (`keys/seds-signing.pub`), so

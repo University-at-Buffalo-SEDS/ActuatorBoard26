@@ -113,8 +113,19 @@ class FirmwareContracts(unittest.TestCase):
         self.assertIn("GIT_TAG ${SEDSNET_GIT_REF}", cmake)
         self.assertIn('set(SEDSNET_GIT_REF "main" CACHE STRING', (ROOT / "cmake/sedsnet_source.cmake").read_text())
         self.assertIn("FetchContent_Declare(\n    sedslaunchcore", cmake)
-        self.assertIn("GIT_TAG 25c571639edf8e2db5d918ff8e57a65c430ed6d8", cmake)
+        self.assertIn("GIT_TAG 69fe9be82cec8ddd6e66264106b77365d0d78ae1", cmake)
         self.assertIn("launchcore_require_strict_api", cmake)
+
+    def test_launchcore4_single_bootloader_in_both_images(self):
+        config = (ROOT / "Bootloader/launchcore_config.h").read_text()
+        cmake = (ROOT / "CMakeLists.txt").read_text()
+        # LaunchCore 4 stops a firmware build that neither sets up two copies
+        # nor opts out; the actuator board has no room for two.
+        self.assertIn("#define LAUNCHCORE_BOOTLOADER_COPIES 0", config)
+        self.assertNotIn("LAUNCHCORE_FIRST_STAGE_HANDOFF", config)
+        self.assertIn("#define LAUNCHCORE_BOOTLOADER_VERSION 2u", config)
+        # The application's LaunchCore sources read the same options.
+        self.assertEqual(cmake.count('LAUNCHCORE_CONFIG_FILE="launchcore_config.h"'), 2)
 
     def test_telemetry_callback_never_waits_forever_on_full_command_queue(self):
         telemetry = (ROOT / "Core/Src/telemetry.c").read_text()

@@ -1,6 +1,18 @@
 #pragma once
 
-/* LaunchCore build options for this board (LAUNCHCORE_CONFIG_FILE). */
+/* LaunchCore build options for this board (LAUNCHCORE_CONFIG_FILE). The
+ * bootloader and the application's LaunchCore sources both include it. */
+
+/* Bootloader version (LaunchCore config.h): a bundle carrying a newer one is
+ * installed, and the boot-info block reports it. Boards before LaunchCore 4 ran
+ * the default, 1. Raise it with every bootloader release. */
+#define LAUNCHCORE_BOOTLOADER_VERSION 2u
+
+/* One bootloader, no first stage (LaunchCore 4 requires saying so; see
+ * docs/two_bootloader_copies.md there). Two copies do not fit: the bootloader
+ * is about 28 KiB of the 32 KiB region, a 2 KiB first stage plus two copies
+ * would need about 60 KiB, and slot A has no room to give. */
+#define LAUNCHCORE_BOOTLOADER_COPIES 0
 
 /* Recovery uses LaunchCore's LCRP core over Bootloader/recovery_transport.c. */
 #define LAUNCHCORE_RECOVERY_LCRP 1
