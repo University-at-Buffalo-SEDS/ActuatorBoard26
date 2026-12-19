@@ -59,7 +59,7 @@ class FirmwareContracts(unittest.TestCase):
         self.assertEqual(regions[-1][0] + regions[-1][1], 0x08080000)
 
         cmake = (ROOT / "CMakeLists.txt").read_text()
-        self.assertIn("launchcore_generate_linker_scripts", cmake)
+        self.assertIn("launchcore_generate_slot_linker_scripts(", cmake)
         self.assertIn("LAYOUT_PREFIX ACTUATOR", cmake)
         self.assertFalse((ROOT / "STM32G491XX_FLASH.ld").exists())
         self.assertFalse((ROOT / "Bootloader/linker_bootloader.ld").exists())
@@ -113,7 +113,7 @@ class FirmwareContracts(unittest.TestCase):
         self.assertIn("GIT_TAG ${SEDSNET_GIT_REF}", cmake)
         self.assertIn('set(SEDSNET_GIT_REF "main" CACHE STRING', (ROOT / "cmake/sedsnet_source.cmake").read_text())
         self.assertIn("FetchContent_Declare(\n    sedslaunchcore", cmake)
-        self.assertIn("GIT_TAG 943eb9bbe753664aec97c435d9e835e9876902c1", cmake)
+        self.assertIn("GIT_TAG 25c571639edf8e2db5d918ff8e57a65c430ed6d8", cmake)
         self.assertIn("launchcore_require_strict_api", cmake)
 
     def test_telemetry_callback_never_waits_forever_on_full_command_queue(self):

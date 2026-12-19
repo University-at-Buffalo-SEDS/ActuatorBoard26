@@ -63,7 +63,7 @@ if(NOT DEFINED SEDS_DEPS_DIR)
     set(SEDS_DEPS_DIR "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH
         "Persistent cache of fetched dependency sources (SEDSnet, LaunchCore)")
 endif()
-set(_launchcore_tag 943eb9bbe753664aec97c435d9e835e9876902c1)
+set(_launchcore_tag 25c571639edf8e2db5d918ff8e57a65c430ed6d8)
 set(_launchcore_cache "${SEDS_DEPS_DIR}/launchcore-${_launchcore_tag}")
 if(NOT FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE AND EXISTS "${_launchcore_cache}/cmake/launchcore_stm32.cmake")
     set(FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE "${_launchcore_cache}")
@@ -71,7 +71,7 @@ endif()
 FetchContent_Declare(
     sedslaunchcore
     GIT_REPOSITORY https://github.com/University-at-Buffalo-SEDS/SEDSLaunchCore.git
-    GIT_TAG 943eb9bbe753664aec97c435d9e835e9876902c1
+    GIT_TAG 25c571639edf8e2db5d918ff8e57a65c430ed6d8
     SOURCE_DIR "${_launchcore_cache}"
     GIT_SHALLOW FALSE
 )
@@ -143,12 +143,22 @@ launchcore_select_crc32_backend(OUT LAUNCHCORE_CRC32_BACKEND_USED
                  "${CMAKE_SOURCE_DIR}/Drivers/CMSIS/Include"
     DEFINITIONS STM32G491xx
     SOURCE_VAR LAUNCHCORE_CRC32_SOURCE)
-launchcore_generate_linker_scripts(
+# Both scripts come from Bootloader/board_config.h. The first 128 bytes of SRAM
+# (0x20000000) are the LaunchCore boot-info block (docs/boot_info.md): a
+# NOLOAD region of their own in the application script, and outside the
+# bootloader's RAM (data, bss and stack) in the bootloader script. The
+# bootloader writes the block at that address (LAUNCHCORE_BOOT_INFO_ADDR in
+# Bootloader/launchcore_config.h); the application reads it at start-up.
+launchcore_generate_slot_linker_scripts(
     BSP_CONFIG "${CMAKE_SOURCE_DIR}/Bootloader/board_config.h"
     LAYOUT_PREFIX ACTUATOR
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/launchcore-linker"
-    OUT_BOOTLOADER_SCRIPT LAUNCHCORE_BOOTLOADER_LINKER
-    OUT_APPLICATION_SCRIPT LAUNCHCORE_APPLICATION_LINKER)
+    SLOTS A
+    BOOT_INFO_REGION FIRMWARE_RAM
+    BOOT_INFO_SIZE 128
+    OUT_APPLICATION_SCRIPTS LAUNCHCORE_APPLICATION_LINKERS
+    OUT_BOOTLOADER_SCRIPT LAUNCHCORE_BOOTLOADER_LINKER)
+set(LAUNCHCORE_APPLICATION_LINKER "${LAUNCHCORE_APPLICATION_LINKERS_A}")
 
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME})
@@ -160,6 +170,11 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     FIRMWARE_USB_DEBUG_ENABLED=$<IF:$<CONFIG:Debug>,1,0>)
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
     -T "${LAUNCHCORE_APPLICATION_LINKER}"
+    # The slot script has no PHDRS, so ld puts .text and the writable-flagged
+    # .init_array/.fini_array into one flash segment marked read-write-execute
+    # and warns; the old script labelled the same segment RX. The image bytes
+    # are the same.
+    -Wl,--no-warn-rwx-segments
 )
 # LaunchCore leaves only 472 KiB for the packaged application. Keep C sources
 # size-optimized in Debug too (debug symbols remain available).
@@ -213,6 +228,9 @@ set(LAUNCHCORE_APP_RUNTIME_SOURCES
     "${sedslaunchcore_SOURCE_DIR}/update_lib/src/delta_update.c"
     "${sedslaunchcore_SOURCE_DIR}/update_lib/src/confirm_boot.c"
     "${sedslaunchcore_SOURCE_DIR}/update_lib/src/update_status.c"
+    # Reads the bootloader's boot-info block (Core/Src/board_boot_info.c).
+    "${sedslaunchcore_SOURCE_DIR}/update_lib/src/boot_info_read.c"
+    "${CMAKE_SOURCE_DIR}/Core/Src/board_boot_info.c"
     "${CMAKE_SOURCE_DIR}/Core/Src/launchcore_delta_format.c"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/storage.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/storage_internal_flash.c")
@@ -375,7 +393,7 @@ list(TRANSFORM LAUNCHCORE_CORE_SOURCES
      PREPEND "${sedslaunchcore_SOURCE_DIR}/bootloader/src/")
 
 # The bootloader's thermal protection needs LaunchCore's STM32G4 driver
-# (LaunchCore 3.4.0 or newer).
+# (added in LaunchCore 3.4.0; the pin is 3.5.0).
 set(ACTUATOR_G4_THERMAL_SOURCE
     "${sedslaunchcore_SOURCE_DIR}/bootloader/drivers/stm32g4/stm32g4_thermal.c")
 if(NOT EXISTS "${ACTUATOR_G4_THERMAL_SOURCE}")
@@ -400,6 +418,8 @@ add_executable(ActuationBoardBootloader
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/thermal.c"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/thermal_boot.c"
     "${ACTUATOR_G4_THERMAL_SOURCE}"
+    # Boot-info handoff to the application (LaunchCore docs/boot_info.md).
+    "${sedslaunchcore_SOURCE_DIR}/bootloader/src/boot_info.c"
     "${CMAKE_SOURCE_DIR}/Core/Src/system_stm32g4xx.c"
     "${CMAKE_SOURCE_DIR}/Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_flash.c"
     "${CMAKE_SOURCE_DIR}/Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_flash_ex.c"

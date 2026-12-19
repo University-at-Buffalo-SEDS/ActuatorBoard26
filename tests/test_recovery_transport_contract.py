@@ -43,7 +43,7 @@ class RecoveryTransportHookTests(unittest.TestCase):
     def build_and_run(self, listen_window):
         out = self.work / f"hooks_{listen_window}"
         # Thermal hooks only with a LaunchCore that has the STM32G4 driver
-        # (3.4.0 or newer, the pin); the firmware build requires one.
+        # (3.4.0 or newer; the pin is 3.5.0); the firmware build requires one.
         thermal = (self.launchcore / "bootloader/include/launchcore/drivers/stm32g4_thermal.h").is_file()
         subprocess.run([compiler(), "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
                         '-DLAUNCHCORE_CONFIG_FILE="launchcore_config.h"',

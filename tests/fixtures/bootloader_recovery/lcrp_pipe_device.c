@@ -37,6 +37,14 @@
 
 extern const launchcore_storage_driver_t launchcore_board_storage_driver;
 
+#if LAUNCHCORE_THERMAL
+#include "launchcore/thermal.h"
+/* LCRP holds the bootloader's thermal pauses off while the link is busy
+ * (LaunchCore 3.5.0). No governor runs on the host: the calls only link. */
+void launchcore_thermal_boot_link_active(void) {}
+void launchcore_thermal_boot_link_quiet(void) {}
+#endif
+
 static uint8_t *flash;
 static int unlocked;
 

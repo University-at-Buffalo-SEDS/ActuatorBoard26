@@ -93,6 +93,7 @@ static void telemetry_report_safety_abort(void){}
 static void telemetry_push_abort_status(void){}
 static void launch_network_service(void){}
 static void telemetry_report_adc_warning(void){}
+static void telemetry_report_boot_info(void){}
 static unsigned tx_thread_sleep(unsigned ticks){
  assert(ticks==1&&!mock_irq&&!in_isr); /* actualNETsleep allows readyMAIN6 whileNET5 blocked */
  main_runs++;advance((uint64_t)ticks*1000U);

@@ -9,6 +9,7 @@
 #include "launch_network.h"
 #include "main.h"
 #include "ota_stream.h"
+#include "board_boot_info.h"
 TX_THREAD telemetry_thread;
 #define TELEMETRY_THREAD_STACK_SIZE (16U * 1024U)
 #define TELEMETRY_QUEUE_SERVICE_BUDGET_MS 1U
@@ -86,6 +87,27 @@ static void telemetry_report_adc_warning(void)
     }
 }
 
+/* The bootloader's thermal report (board_boot_info.c, read in main()): when
+ * it shows a restart after a thermal power-down or a hot chip, ONE WARNING
+ * text for the ground station.
+ * The text is offered at most once a second until the SDK takes it (the link
+ * may not be up yet), then never again. Information only: nothing else reads
+ * the report. */
+static void telemetry_report_boot_info(void)
+{
+    static uint8_t done, attempted;
+    static ULONG last_attempt;
+    if (done) return;
+    const board_boot_info_t *info = board_boot_info();
+    if (!board_boot_info_warning_due(info)) { done = 1U; return; }
+    const ULONG now = tx_time_get();
+    if (attempted && (ULONG)(now - last_attempt) < TX_TIMER_TICKS_PER_SECOND) return;
+    attempted = 1U; last_attempt = now;
+    char text[BOARD_BOOT_INFO_TEXT_MAX];
+    (void)board_boot_info_format_warning(info, "Actuator Board", text, sizeof text);
+    if (log_telemetry_string_asynchronous(SEDS_DT_WARNING, text) == SEDS_OK) done = 1U;
+}
+
 static void telemetry_report_safety_abort(void)
 {
     static uint8_t attempted;
@@ -154,6 +176,7 @@ void telemetry_thread_entry(ULONG initial_input)
         telemetry_report_safety_abort();
         telemetry_push_abort_status();
         telemetry_report_adc_warning();
+        telemetry_report_boot_info();
         sample_telemetry_stack();
         tx_thread_sleep(1);
     }

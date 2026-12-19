@@ -11,7 +11,7 @@ SEDSNet 4.0.31 uses final-destination ACKs to gate ordered streams across
 shared CAN and Gateway; retries preserve order without hop-level CAN sequencing.
 
 This firmware targets the STM32G491 and builds as a SEDS LaunchCore factory
-image. CMake fetches rolling SEDSNet `main` and LaunchCore 3.4 (pinned commit) during
+image. CMake fetches rolling SEDSNet `main` and LaunchCore 3.5 (pinned commit) during
 configure; no Git submodules are required.
 
 The bootloader is a LaunchCore 3.0 signing bootloader: it installs and runs
@@ -22,17 +22,30 @@ only images signed with the team key (`keys/seds-signing.pub`), so
 signing, provisioning and the flash profile.
 
 Bootloader thermal protection (LaunchCore `docs/thermal.md`, STM32G4 driver,
-LaunchCore 3.4.0 or newer): the bootloader reads the ADC1 temperature sensor with the factory
-calibration, corrected for the real VDDA with VREFINT, and from 90 C slows down
-by pausing the CPU (limit 100 C, faster again at or below 85 C). It never
-changes the clock, which also drives UART4 (recovery) and FDCAN. At 115 C it writes a marker to
-`TAMP->BKP23R` and enters Standby; the IWDG restarts it about every 4 s, and
-while the chip is still at or above 105 C it goes straight back to Standby.
-Boots and installs are never deferred: an install cut off this way resumes
-after the restart. Before the jump the ADC is returned to reset state for the
-application's own setup. Options: `Bootloader/launchcore_config.h`. The
+LaunchCore 3.5.0 or newer): the bootloader reads the ADC1 temperature sensor with the factory
+calibration, corrected for the real VDDA with VREFINT, and from 80 C slows down
+by pausing the CPU (it holds the chip at or below 90 C and speeds up again at or
+below 75 C). It never changes the clock, which also drives UART4 (recovery) and FDCAN. At 100 C it
+writes a marker to `TAMP->BKP23R` and enters Standby; the IWDG restarts it about
+every 4 s, and while the chip is still at or above 95 C it goes straight back
+to Standby. Boots and installs are never deferred: an install cut off this way
+resumes after the restart. Before the jump the ADC is returned to reset state
+for the application's own setup. Options: `Bootloader/launchcore_config.h`. The
 STM32G491RET6 (temperature suffix 6) has a maximum junction temperature of
-105 C, below the 115 C power-down point.
+105 C; the power-down point (100 C) is below it.
+
+Boot-info handoff (LaunchCore `docs/boot_info.md`, version 1.1): just before the
+jump the bootloader writes a 128-byte no-init block at `0x20000000`, the first
+bytes of SRAM, which neither image's startup code loads or zeroes and which the
+bootloader's own data and stack never use. The application reads it once at
+start-up (`Core/Src/board_boot_info.c`) and keeps the thermal fields: the
+bootloader's last and hottest chip temperature, its slow-down step and its
+flags. When the flags say the board restarted after a thermal power-down or the
+chip was hot (80 C or more) in the bootloader, the application sends one
+`WARNING` text to the ground station after boot. It is information only: no
+valve, actuator, launch, abort, link-loss or watchdog behaviour depends on it.
+A block that is missing or fails its CRC (for example after a debugger load
+that bypassed the bootloader) means "nothing known".
 
 LaunchCore generates both GNU linker scripts directly from
 `Bootloader/board_config.h`. Named linker regions distinguish bootloader and
