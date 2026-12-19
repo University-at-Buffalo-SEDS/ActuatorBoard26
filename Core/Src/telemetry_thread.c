@@ -90,8 +90,8 @@ static void telemetry_report_adc_warning(void)
 /* The bootloader's thermal report (board_boot_info.c, read in main()): when
  * it shows a restart after a thermal power-down or a hot chip, ONE WARNING
  * text for the ground station.
- * The text is offered at most once a second until the SDK takes it (the link
- * may not be up yet), then never again. Information only: nothing else reads
+ * The SDK queues it at once (its queue is bounded); if the link is still down
+ * at boot the SDK may drop it, so it is effectively sent once. Information only: nothing else reads
  * the report. */
 static void telemetry_report_boot_info(void)
 {

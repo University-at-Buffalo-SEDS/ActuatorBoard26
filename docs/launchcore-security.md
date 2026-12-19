@@ -177,6 +177,7 @@ the bootloader rejected Slot A. Three changes, on every LaunchCore board:
 - [ ] OTA: a delta `.seds` built from two signed images installs over the network and the new image boots and confirms.
 - [ ] Rollback: an OTA image that never confirms is rejected after the boot attempts and the previous signed image runs again.
 - [ ] Watchdog: with the IWDG option bytes in software mode the bootloader's verify time cannot trip the watchdog; confirm the option bytes (IWDG_SW) on one board.
+- [ ] Thermal power-down: the restart after a thermal power-down needs the IWDG to keep running in Standby, i.e. option bit IWDG_STDBY = 1 (the factory default). With it cleared, a board that reaches 100 C stays off until its power is cycled. Confirm IWDG_STDBY = 1 on one board; never change it.
 - [ ] Bench boards: a `--no-sign` bootloader runs the signed release image.
 - [ ] Factory flash through the bootloader with `config/launchcore.flash.json` (stages 1-4): CAPS reports signing mode ed25519, key id 0x8c831a93 and the MCU UID; the signed image installs; the provisioning blob commits and PROV_STATUS digest matches.
 - [ ] Recovery refuses an unsigned image: `tools/launchcore_recover.py` with a `--no-sign` image fails with status 7 and the board stays in recovery.
