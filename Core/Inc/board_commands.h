@@ -13,3 +13,5 @@ enum actuator_commands {
     /* Automatic-tagged only: VB or GS tank overpressure (850/950 psi). */
     CMD_OVERPRESSURE_ABORT = 16,
 };
+/* CMD_LINK_HOLD 18 and CMD_LINK_HOLD_CANCEL 19: planned link outage hold. */
+#include "link_outage_hold.h"

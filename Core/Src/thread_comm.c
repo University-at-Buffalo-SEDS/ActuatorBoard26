@@ -223,6 +223,66 @@ static uint8_t drive_outputs_on_locked(void)
     (void)g_recovery_read_outputs(&mask);
     return (mask & THREAD_COMM_DRIVE_OUTPUTS) != 0U;
 }
+/* Planned link outage hold (link_outage_hold.h), RAM only. Board ms it ends, 0 none. */
+static uint64_t g_outage_hold_until;
+static _Atomic uint8_t g_outage_hold_report; /* Code | 0x80 while it is to be sent, else 0. */
+/* Quick disconnect enable and the stepper's holding (awake) output keep a
+ * position; link loss never touches them (test_link_loss.py "quiet"). */
+#define OUTAGE_HOLD_STILL_OUTPUTS (8U | 16U)
+/* At rest by this board's own state: Startup/Idle, no Abort, no Launch, no
+ * close of the last loss still standing, no recovery; igniter, nitrogen,
+ * nitrous, H-bridge and fill motion off. Called under the state owner. */
+static uint8_t outage_hold_refusal_locked(void)
+{
+    uint32_t mask = UINT32_MAX;
+    if (g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_IDLE) return LINK_HOLD_REFUSED_STATE;
+    if (g_thread_comm_abort) return LINK_HOLD_REFUSED_ABORT;
+    if (g_safety_report_closing || board_launch_latch_is_set() || g_recovery_pending ||
+        g_accepted_launch.phase != LAUNCH_NONE || g_link_closed || g_fill_configuration_pending)
+        return LINK_HOLD_REFUSED_BUSY;
+    if (g_recovery_read_outputs == 0 ||
+        (g_recovery_read_outputs(&mask) & BOARD_RECOVERY_OUTPUTS_VALID) == 0U ||
+        (mask & ~OUTAGE_HOLD_STILL_OUTPUTS) != 0U) return LINK_HOLD_REFUSED_OUTPUTS;
+    return LINK_HOLD_NONE;
+}
+static void outage_hold_end_locked(uint8_t code)
+{
+    g_outage_hold_until = 0ULL;
+    g_outage_hold_report = (uint8_t)(code | 0x80U);
+}
+/* CMD_LINK_HOLD or CMD_LINK_HOLD_CANCEL from network admission. The limit counts
+ * from the last heartbeat (at most the request time); a repeat keeps the first limit. */
+static void outage_hold_request_locked(uint8_t cmd)
+{
+    uint8_t refusal = cmd == CMD_LINK_HOLD ? outage_hold_refusal_locked() : LINK_HOLD_NONE;
+    if (!refusal && cmd == CMD_LINK_HOLD && g_thread_comm_groundstation_heartbeat_ms == 0ULL)
+        refusal = LINK_HOLD_REFUSED_BUSY;
+    if (cmd != CMD_LINK_HOLD || refusal) outage_hold_end_locked(refusal);
+    else {
+        if (g_outage_hold_until == 0ULL)
+            g_outage_hold_until = g_thread_comm_groundstation_heartbeat_ms + LINK_HOLD_LIMIT_MS;
+        g_outage_hold_report = LINK_HOLD_HELD | 0x80U;
+    }
+}
+/* Network owner, every pass: ends the hold at its limit or once the board
+ * left rest; 1 while it holds. */
+uint8_t thread_comm_outage_hold(uint64_t now_ms)
+{
+    if (!g_thread_comm_initialized ||
+        tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return 0U;
+    if (g_outage_hold_until != 0ULL) {
+        if (now_ms >= g_outage_hold_until) outage_hold_end_locked(LINK_HOLD_ENDED_EXPIRED);
+        else if (outage_hold_refusal_locked()) outage_hold_end_locked(LINK_HOLD_ENDED_LEFT_REST);
+    }
+    const uint8_t held = g_outage_hold_until != 0ULL;
+    return command_state_release() ? held : 0U;
+}
+/* The report to send (code | 0x80), 0 none; cleared by _sent unless a newer one came. */
+uint8_t thread_comm_outage_hold_report(void) { return g_outage_hold_report; }
+void thread_comm_outage_hold_report_sent(uint8_t report)
+{
+    (void)atomic_compare_exchange_strong(&g_outage_hold_report, &report, 0U);
+}
 UINT thread_comm_bind_link_close_apply(void (*apply)(void))
 {
     if (!apply || !g_thread_comm_initialized ||
@@ -413,6 +473,7 @@ UINT thread_comm_init(TX_BYTE_POOL *byte_pool)
     g_safety_report_inflight_lease = g_safety_report_inflight_cause = g_safety_report_last_lease = 0U;
     g_safety_report_closing = 0U;
     g_link_hold = 1U; /* Until the station has been heard. */
+    g_outage_hold_until = 0ULL; g_outage_hold_report = 0U; /* Never kept over a reset. */
     /* Queue initialization never reconstructs a physical operation from backup. */
     launch_revoke_locked();
     g_accepted_launch.initial_verified=0U;
@@ -515,6 +576,10 @@ UINT thread_comm_admit_network(thread_comm_msg_t msg, uint64_t timestamp_ms)
         return TX_MUTEX_ERROR;
     UINT result;
     if (g_command_admission_fault) result = THREAD_COMM_COMMIT_UNCERTAIN;
+    else if (msg.cmd == CMD_LINK_HOLD || msg.cmd == CMD_LINK_HOLD_CANCEL) {
+        outage_hold_request_locked(msg.cmd); /* Answered, never queued; moves nothing. */
+        result = TX_SUCCESS;
+    }
     else if (g_thread_comm_abort || g_recovery_pending || g_fill_configuration_pending || !network_timestamp_allowed_locked(timestamp_ms)) {
         result = THREAD_COMM_STALE_TIMESTAMP;
         board_refusal_note(msg.cmd, refusal_reason_locked(timestamp_ms, 0U));
@@ -868,6 +933,11 @@ UINT thread_comm_note_groundstation_heartbeat(uint64_t timestamp_ms)
         return status;
     }
 
+    /* The first heartbeat after a loss: the link is back, so the hold ends and
+     * link-loss supervision counts from this heartbeat. */
+    if (g_outage_hold_until != 0ULL && g_thread_comm_groundstation_heartbeat_ms != 0ULL &&
+        timestamp_ms >= g_thread_comm_groundstation_heartbeat_ms + THREAD_COMM_LINK_CLOSE_MS)
+        outage_hold_end_locked(LINK_HOLD_ENDED_LINK_BACK);
     g_thread_comm_groundstation_heartbeat_ms = timestamp_ms;
 
     return tx_mutex_put(&g_thread_comm_state_mutex);

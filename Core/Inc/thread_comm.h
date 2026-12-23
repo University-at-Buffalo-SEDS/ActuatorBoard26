@@ -227,6 +227,12 @@ uint8_t thread_comm_request_local_abort(uint32_t reason, uint64_t at_ms,
 /* Igniter, nitrogen and nitrous bits of the recovery output mask
  * (main_task.c recovery_read_outputs). */
 #define THREAD_COMM_DRIVE_OUTPUTS 7U
+/* Planned link outage hold (link_outage_hold.h): requested through network
+ * admission; service and report from the network owner (1 while held;
+ * report code | 0x80, 0 none). */
+uint8_t thread_comm_outage_hold(uint64_t now_ms);
+uint8_t thread_comm_outage_hold_report(void);
+void thread_comm_outage_hold_report_sent(uint8_t report);
 /* Station link loss before Launch (docs/safety-abort-reporting.md). The close
  * turns those three drives off without an Abort. With or without a drive on, it
  * holds opening and igniter-on commands until the station is back and the command

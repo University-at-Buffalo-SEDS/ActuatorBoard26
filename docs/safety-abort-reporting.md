@@ -29,6 +29,9 @@ can be opened before the station is heard.
 
 Above Idle, 5 s in an active state without ever hearing the station latches Abort.
 
+A planned outage hold (`link-outage-hold.md`), accepted only at rest, stops
+step 2 for at most 20 minutes; it ends when the link returns.
+
 None of these link-loss causes submits an ABORT to the other boards, at the trip
 or later: the Valve Board would open Dump and Vent at once instead of waiting its
 own 10 s. The station sees the latch in the board status, which the board pushes

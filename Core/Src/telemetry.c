@@ -46,6 +46,7 @@ extern int telemetry_router_leave(void);
 #include "board_recovery_floor.h"
 #include "board_stamp.h"
 #include "board_refusal.h"
+#include "link_outage_hold.h"
 
 #ifndef TELEMETRY_ENABLED
 static void print_data_no_telem(void *data, size_t len)
@@ -870,8 +871,10 @@ static SedsResult telemetry_poll_timesync_locked(void)
 #endif
 }
 
+static void telemetry_service_link_hold(void);
 SedsResult telemetry_poll_timesync(void)
 {
+  telemetry_service_link_hold();
 #ifdef TELEMETRY_ENABLED
   if (!telemetry_router_enter()) return SEDS_BAD_ARG;
 #endif
@@ -995,6 +998,20 @@ static SedsResult telemetry_log_umbilical_status(const uint8_t payload[2])
   return result;
 }
 #endif
+
+/* Planned link outage hold (link_outage_hold.h): its limit and its end at rest
+ * are judged here on the network owner's pass; its answer or end goes out once
+ * as UMBILICAL_STATUS [LINK_HOLD_REPORT_ID, code], again only if refused. */
+static void telemetry_service_link_hold(void)
+{
+  (void)thread_comm_outage_hold(telemetry_now_ms());
+#ifdef TELEMETRY_ENABLED
+  const uint8_t report = thread_comm_outage_hold_report();
+  const uint8_t payload[2] = {LINK_HOLD_REPORT_ID, (uint8_t)(report & 0x7FU)};
+  if (report && telemetry_log_umbilical_status(payload) == SEDS_OK)
+    thread_comm_outage_hold_report_sent(report);
+#endif
+}
 
 SedsResult telemetry_publish_umbilical_status(uint8_t cmd_id, uint8_t on)
 {
