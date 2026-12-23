@@ -225,6 +225,9 @@ static uint8_t drive_outputs_on_locked(void)
 }
 /* Planned link outage hold (link_outage_hold.h), RAM only. Board ms it ends, 0 none. */
 static uint64_t g_outage_hold_until;
+/* Network stamp of the newest CANCEL: an older HOLD (a late retransmission) is stale. */
+static uint64_t g_outage_cancel_stamp;
+static uint8_t network_timestamp_allowed_locked(uint64_t timestamp_ms);
 static _Atomic uint8_t g_outage_hold_report; /* Code | 0x80 while it is to be sent, else 0. */
 /* Quick disconnect enable and the stepper's holding (awake) output keep a
  * position; link loss never touches them (test_link_loss.py "quiet"). */
@@ -250,19 +253,31 @@ static void outage_hold_end_locked(uint8_t code)
     g_outage_hold_until = 0ULL;
     g_outage_hold_report = (uint8_t)(code | 0x80U);
 }
-/* CMD_LINK_HOLD or CMD_LINK_HOLD_CANCEL from network admission. The limit counts
- * from the last heartbeat (at most the request time); a repeat keeps the first limit. */
-static void outage_hold_request_locked(uint8_t cmd)
+/* CMD_LINK_HOLD or CMD_LINK_HOLD_CANCEL from network admission, answered also
+ * in Abort. A HOLD passes the same stamp check as every command and must be
+ * newer than the last CANCEL; a stale one is refused without an answer. A
+ * command still in the control queue (admitted, not yet taken) is busy. The
+ * limit counts from the last heartbeat (at most the request time); a repeat
+ * keeps the first limit. */
+static UINT outage_hold_request_locked(uint8_t cmd, uint64_t stamp)
 {
-    uint8_t refusal = cmd == CMD_LINK_HOLD ? outage_hold_refusal_locked() : LINK_HOLD_NONE;
-    if (!refusal && cmd == CMD_LINK_HOLD && g_thread_comm_groundstation_heartbeat_ms == 0ULL)
-        refusal = LINK_HOLD_REFUSED_BUSY;
-    if (cmd != CMD_LINK_HOLD || refusal) outage_hold_end_locked(refusal);
+    if (cmd != CMD_LINK_HOLD) {
+        if (stamp > g_outage_cancel_stamp) g_outage_cancel_stamp = stamp;
+        outage_hold_end_locked(LINK_HOLD_NONE);
+        return TX_SUCCESS;
+    }
+    if (!network_timestamp_allowed_locked(stamp) ||
+        (g_outage_cancel_stamp != 0ULL && stamp <= g_outage_cancel_stamp)) return THREAD_COMM_STALE_TIMESTAMP;
+    uint8_t refusal = outage_hold_refusal_locked();
+    if (!refusal && (g_thread_comm_groundstation_heartbeat_ms == 0ULL ||
+                     g_thread_comm_head != g_thread_comm_tail)) refusal = LINK_HOLD_REFUSED_BUSY;
+    if (refusal) outage_hold_end_locked(refusal);
     else {
         if (g_outage_hold_until == 0ULL)
             g_outage_hold_until = g_thread_comm_groundstation_heartbeat_ms + LINK_HOLD_LIMIT_MS;
         g_outage_hold_report = LINK_HOLD_HELD | 0x80U;
     }
+    return TX_SUCCESS;
 }
 /* Network owner, every pass: ends the hold at its limit or once the board
  * left rest; 1 while it holds. */
@@ -473,7 +488,7 @@ UINT thread_comm_init(TX_BYTE_POOL *byte_pool)
     g_safety_report_inflight_lease = g_safety_report_inflight_cause = g_safety_report_last_lease = 0U;
     g_safety_report_closing = 0U;
     g_link_hold = 1U; /* Until the station has been heard. */
-    g_outage_hold_until = 0ULL; g_outage_hold_report = 0U; /* Never kept over a reset. */
+    g_outage_hold_until = g_outage_cancel_stamp = 0ULL; g_outage_hold_report = 0U; /* Never kept over a reset. */
     /* Queue initialization never reconstructs a physical operation from backup. */
     launch_revoke_locked();
     g_accepted_launch.initial_verified=0U;
@@ -577,8 +592,7 @@ UINT thread_comm_admit_network(thread_comm_msg_t msg, uint64_t timestamp_ms)
     UINT result;
     if (g_command_admission_fault) result = THREAD_COMM_COMMIT_UNCERTAIN;
     else if (msg.cmd == CMD_LINK_HOLD || msg.cmd == CMD_LINK_HOLD_CANCEL) {
-        outage_hold_request_locked(msg.cmd); /* Answered, never queued; moves nothing. */
-        result = TX_SUCCESS;
+        result = outage_hold_request_locked(msg.cmd, timestamp_ms); /* Never queued; moves nothing. */
     }
     else if (g_thread_comm_abort || g_recovery_pending || g_fill_configuration_pending || !network_timestamp_allowed_locked(timestamp_ms)) {
         result = THREAD_COMM_STALE_TIMESTAMP;

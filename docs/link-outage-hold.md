@@ -2,7 +2,14 @@
 
 Before the station takes the fill link down on purpose (today a Pico-Fi
 Install, which restarts the bridge for an estimated 20 to 60 s), it asks this
-board to hold its link-loss abort. Code: `Core/Inc/link_outage_hold.h`, the
+board to confirm that it is at rest and to hold its link-loss abort.
+
+What the hold really is: with today's rules a board at rest in Startup or Idle
+does not trip on a link loss in the first place (`safety-abort-reporting.md`),
+and the hold is only accepted at rest. So the hold changes no output and no
+abort rule. It is the board's own "I am at rest" confirmation, which the
+station requires from every connected board before it restarts the bridge, plus
+a defined end and its reports. Code: `Core/Inc/link_outage_hold.h`, the
 state owner in `Core/Src/thread_comm.c`, tests in `tests/test_link_hold.py`.
 
 ## Request and answer
@@ -13,8 +20,11 @@ state owner in `Core/Src/thread_comm.c`, tests in `tests/test_link_hold.py`.
 | 19 `CMD_LINK_HOLD_CANCEL` | End the hold now |
 
 After the handler's usual stale-command check, network admission
-(`thread_comm_admit_network`) answers it under the state owner; it never enters
-the command queue and moves nothing. Every request is
+(`thread_comm_admit_network`) answers it under the state owner, also in Abort
+(refusal 17); it never enters the command queue and moves nothing. A HOLD
+passes the same command stamp check as every other command and must be newer
+than the last CANCEL: a stale one (a late retransmission) is refused without an
+answer and holds nothing. CANCEL is always taken. Every request is
 answered once with `UMBILICAL_STATUS` `[18, code]`, and every end of a hold is
 reported the same way:
 
@@ -26,9 +36,9 @@ reported the same way:
 | 3 | Ended: the 20 minute limit passed |
 | 4 | Ended: the board left rest (state, outputs, Abort, Launch...) |
 | 16 | Refused: not in Startup or Idle |
-| 17 | Refused: Abort latched (in Abort the command handler refuses every command first, with its usual Abort refusal; the station's OTA gate already refuses while a board reports Abort) |
+| 17 | Refused: Abort latched (the command handler passes only 18 and 19 to admission in Abort; every other command keeps its Abort refusal) |
 | 18 | Refused: igniter, nitrogen, nitrous, an H-bridge enable or a fill motion on |
-| 19 | Refused: Launch (also the latch it leaves), a close from the last link loss not yet settled, or a recovery |
+| 19 | Refused: Launch (also the latch it leaves), a close from the last link loss not yet settled, a recovery or fill configuration pending, or a command admitted but not yet taken by the control task |
 
 A repeated request while held answers 1 and keeps the first 20 minute limit.
 
@@ -39,9 +49,9 @@ close from the last link loss still standing, no recovery, and igniter,
 nitrogen, nitrous, the H-bridge enables and fill motion off. The quick
 disconnect enable and the stepper's holding output may stay on: they keep a
 position and link loss never touches them.
-The station's view is not trusted. The link-loss rule asks the same
-conditions every time it runs, so the hold covers it only while the board is
-still at rest. The telemetry thread checks them on every pass and ends a hold
+The station's view is not trusted. A command already in the control queue
+makes the request busy (19). The telemetry thread checks the at-rest
+conditions on every pass and ends a hold
 whose board left rest (code 4); it also publishes the answer and every end,
 once each (again only if the router refused it).
 
@@ -69,8 +79,13 @@ power-down work as before; the hold only changes the link-loss rule above.
   clears it too) and is never stored.
 - `CMD_LINK_HOLD_CANCEL` (code 0).
 
-With today's rules a board at rest in Startup or Idle does not trip on a link
-loss in the first place (see `safety-abort-reporting.md`), so at rest the hold
-changes no output. What it adds is the board's own at-rest check before the
-station restarts the bridge (the station refuses the Install unless every
-connected board holds) and a defined end.
+A station link gap of 1.5 s or more between the answer and the station's
+Install ends the hold (code 2), and the station then refuses the Install: a
+flaky link fails safe.
+
+Time base: the board's millisecond clock comes from the 32-bit ThreadX tick
+and wraps after 2^32 ticks (49.7 days of uptime at 1 kHz). A hold across that
+wrap no longer ends by time or by the link-back check (both compare with
+pre-wrap times); it still ends when the board leaves rest, on cancel or on any
+reset. Since a held board is at rest, where the link-loss rule does not trip,
+this changes no output. The link-loss rule itself shares that time base.

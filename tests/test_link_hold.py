@@ -21,10 +21,11 @@ static int answer(void) { /* The report the network owner would publish next, th
     assert(thread_comm_outage_hold_report() == 0U);
     return report & 0x7F;
 }
-static void request(uint8_t cmd) {
-    const thread_comm_msg_t msg = {.cmd = cmd, .timestamp_ms = 0U};
-    assert(thread_comm_admit_network(msg, 0U) == TX_SUCCESS);
+static UINT request_at(uint8_t cmd, uint64_t stamp) {
+    const thread_comm_msg_t msg = {.cmd = cmd, .timestamp_ms = stamp};
+    return thread_comm_admit_network(msg, stamp);
 }
+static void request(uint8_t cmd) { assert(request_at(cmd, 0U) == TX_SUCCESS); }
 static void hold(void) { request(CMD_LINK_HOLD); }
 static uint8_t held(void) { return thread_comm_outage_hold(now_ms); }
 static void step(uint64_t t) { check_at(t); (void)held(); }
@@ -56,6 +57,19 @@ int main(int argc, char **argv) {
             ports[i].ODR = 1; hold(); assert(answer() == LINK_HOLD_REFUSED_OUTPUTS && !held()); ports[i].ODR = 0;
         }
         g_fill_motion.active = true; hold(); assert(answer() == LINK_HOLD_REFUSED_OUTPUTS && !held()); return 0;
+    }
+    if (CASE("queued")) { /* A command admitted but not yet taken by the control owner. */
+        queue(closes[1], T + 200); hold(); assert(answer() == LINK_HOLD_REFUSED_BUSY && !held());
+        drain(); hold(); assert(answer() == LINK_HOLD_HELD && held()); return 0;
+    }
+    if (CASE("stale")) { /* Older than the last CANCEL or the reset cutoff: no answer, no hold. */
+        assert(request_at(CMD_LINK_HOLD_CANCEL, 500U) == TX_SUCCESS && answer() == LINK_HOLD_NONE);
+        assert(request_at(CMD_LINK_HOLD, 400U) == THREAD_COMM_STALE_TIMESTAMP && answer() == -1 && !held());
+        assert(request_at(CMD_LINK_HOLD, 500U) == THREAD_COMM_STALE_TIMESTAMP && answer() == -1);
+        assert(thread_comm_publish_command_cutoff(800U) == TX_SUCCESS);
+        assert(request_at(CMD_LINK_HOLD, 700U) == THREAD_COMM_STALE_TIMESTAMP && answer() == -1);
+        assert(request_at(CMD_LINK_HOLD, 900U) == TX_SUCCESS && answer() == LINK_HOLD_HELD && held());
+        return 0;
     }
     if (CASE("holding_outputs")) { /* Quick disconnect enable and stepper awake keep a position. */
         ports[3].ODR = ports[4].ODR = 1; hold(); assert(answer() == LINK_HOLD_HELD && held()); return 0;
@@ -151,7 +165,10 @@ class LinkHoldTests(unittest.TestCase):
 
     def test_refused_away_from_rest_with_the_reason(self):
         self.each('not_in_startup_or_idle', states=(2, 6, 7))
-        self.each('abort', 'drive_on', 'launch', 'closed_by_the_last_loss')
+        self.each('abort', 'drive_on', 'launch', 'closed_by_the_last_loss', 'queued')
+
+    def test_a_late_hold_after_a_cancel_or_before_the_cutoff_is_stale(self):
+        self.each('stale')
 
     def test_accepted_at_rest_and_a_drop_does_not_trip(self):
         self.each('holding_outputs', 'drop', 'heartbeats_keep_it')
@@ -179,10 +196,15 @@ class LinkHoldTests(unittest.TestCase):
         owner = (ROOT / 'Core/Src/thread_comm.c').read_text()
         admit = owner[owner.index('UINT thread_comm_admit_network(thread_comm_msg_t msg'):]
         admit = admit[:admit.index('\n}\n')]
-        hold = admit.index('outage_hold_request_locked(msg.cmd)')
+        hold = admit.index('outage_hold_request_locked(msg.cmd, timestamp_ms)')
         self.assertLess(hold, admit.index('g_thread_comm_abort'))
         self.assertLess(hold, admit.index('thread_comm_send_owned_nowait'))
         telemetry = (ROOT / 'Core/Src/telemetry.c').read_text()
+        handler = telemetry[telemetry.index('SedsResult Valve_Command_handler'):]
+        handler = handler[:handler.index('\n}\n')]
+        answered = handler.index('pkt->payload[0] == CMD_LINK_HOLD_CANCEL')
+        self.assertLess(handler.index('board_recovery_command_is_stale(pkt)'), answered)
+        self.assertLess(answered, handler.index('thread_comm_get_abort()'))
         timesync = telemetry[telemetry.index('SedsResult telemetry_poll_timesync(void)'):]
         self.assertIn('telemetry_service_link_hold();', timesync[:timesync.index('\n}\n')])
 

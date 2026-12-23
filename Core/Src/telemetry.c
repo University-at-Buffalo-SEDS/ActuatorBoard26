@@ -254,6 +254,16 @@ SedsResult Valve_Command_handler(const SedsPacketView *pkt, void *user)
 
   (void)user;
 
+  /* Planned link outage hold (link_outage_hold.h): admission answers it, also
+   * in Abort (refusal 17), and moves nothing; every other command is refused
+   * in Abort below. */
+  if (pkt != NULL && pkt->payload != NULL && pkt->payload_len == 1U &&
+      (pkt->payload[0] == CMD_LINK_HOLD || pkt->payload[0] == CMD_LINK_HOLD_CANCEL)) {
+    const thread_comm_msg_t hold = {.cmd = pkt->payload[0], .timestamp_ms = board_stamp_of(pkt)};
+    const UINT admitted = thread_comm_admit_network(hold, hold.timestamp_ms);
+    return admitted == TX_SUCCESS || admitted == THREAD_COMM_STALE_TIMESTAMP ? SEDS_OK : SEDS_ERR;
+  }
+
   if (thread_comm_get_abort() != 0U)
   {
     BOARD_REFUSAL_NOTE_PACKET(pkt, BOARD_REFUSAL_ABORT);
