@@ -10,6 +10,7 @@
 #include "main.h"
 #include "ota_stream.h"
 #include "board_boot_info.h"
+#include "flight_state_cache.h"
 TX_THREAD telemetry_thread;
 #define TELEMETRY_THREAD_STACK_SIZE (16U * 1024U)
 #define TELEMETRY_QUEUE_SERVICE_BUDGET_MS 1U
@@ -150,6 +151,28 @@ static void telemetry_report_safety_abort(void)
     thread_comm_safety_report_finish(report_owner.lease, retained);
 }
 
+/* Pad compaction of the persistent store (pad_compact.c): weak so that host
+ * fixtures built without the store still link; the firmware links it
+ * (tests/test_pad_compact.py checks the build lists it). */
+extern void pad_compact_on_state(uint8_t network_state) __attribute__((weak));
+bool pad_compact_on_telemetry_thread(void)
+{
+    return __get_IPSR() == 0U && tx_thread_identify() == &telemetry_thread;
+}
+void pad_compact_report_failure(uint32_t status)
+{
+    /* Reported only: no launch, valve or abort path waits on it. A fixed
+     * text: log_error_asynchronous would link vsnprintf (about 2 KB). */
+    char text[] = "Store pad compaction failed (status 0)";
+    text[sizeof text - 3U] = (char)('0' + (status < 9U ? status : 9U));
+    (void)log_telemetry_string_asynchronous(SEDS_DT_TELEMETRY_ERROR, text);
+}
+/* Entering Fill or Armed: make room so no store write compacts in flight. */
+static void telemetry_pad_compact_poll(void)
+{
+    if (pad_compact_on_state != NULL) pad_compact_on_state(flight_state_cache_value());
+}
+
 void telemetry_thread_entry(ULONG initial_input)
 {
     (void)initial_input;
@@ -177,6 +200,7 @@ void telemetry_thread_entry(ULONG initial_input)
         telemetry_push_abort_status();
         telemetry_report_adc_warning();
         telemetry_report_boot_info();
+        telemetry_pad_compact_poll();
         sample_telemetry_stack();
         tx_thread_sleep(1);
     }

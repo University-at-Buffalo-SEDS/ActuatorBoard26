@@ -113,7 +113,7 @@ class FirmwareContracts(unittest.TestCase):
         self.assertIn("GIT_TAG ${SEDSNET_GIT_REF}", cmake)
         self.assertIn('set(SEDSNET_GIT_REF "main" CACHE STRING', (ROOT / "cmake/sedsnet_source.cmake").read_text())
         self.assertIn("FetchContent_Declare(\n    sedslaunchcore", cmake)
-        self.assertIn("GIT_TAG ae6c7b281a79af5988c7dda25e958274aad1377d", cmake)
+        self.assertIn("GIT_TAG 863a26a8e2e8d32c2f369a97cd0a16bdaf6909f4", cmake)
         self.assertIn("launchcore_require_strict_api", cmake)
 
     def test_launchcore4_single_bootloader_in_both_images(self):

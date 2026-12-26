@@ -63,7 +63,7 @@ if(NOT DEFINED SEDS_DEPS_DIR)
     set(SEDS_DEPS_DIR "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH
         "Persistent cache of fetched dependency sources (SEDSnet, LaunchCore)")
 endif()
-set(_launchcore_tag ae6c7b281a79af5988c7dda25e958274aad1377d)
+set(_launchcore_tag 863a26a8e2e8d32c2f369a97cd0a16bdaf6909f4)
 set(_launchcore_cache "${SEDS_DEPS_DIR}/launchcore-${_launchcore_tag}")
 if(NOT FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE AND EXISTS "${_launchcore_cache}/cmake/launchcore_stm32.cmake")
     set(FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE "${_launchcore_cache}")
@@ -71,7 +71,7 @@ endif()
 FetchContent_Declare(
     sedslaunchcore
     GIT_REPOSITORY https://github.com/University-at-Buffalo-SEDS/SEDSLaunchCore.git
-    GIT_TAG ae6c7b281a79af5988c7dda25e958274aad1377d
+    GIT_TAG 863a26a8e2e8d32c2f369a97cd0a16bdaf6909f4
     SOURCE_DIR "${_launchcore_cache}"
     GIT_SHALLOW FALSE
 )
@@ -212,6 +212,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/safety_task.c
     "$<$<BOOL:${ENABLE_TELEMETRY}>:${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/ota_stream.c>"
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/flight_state_cache.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/pad_compact.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/persistent_store.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Drivers/spark_stuff/igniter_driver.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Drivers/sol_stuff/solenoid_driver.c
