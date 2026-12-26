@@ -190,8 +190,8 @@ lists the limits.
 `LAUNCHCORE_BOOTLOADER_VERSION` is 3 (4.0.0 builds report 2). The new
 bootloader reaches a board through a wired factory flash only; the delta OTA
 carries application images. Release sizes with 4.1.0: signing bootloader
-29,164 B of 32,768 (3,604 B spare; 4.0.0: 28,804 B), application 449,920 B of
-456,192.
+29,164 B of 32,768 (3,604 B spare; 4.0.0: 28,804 B), application 449,984 B of
+456,192 (6,208 B free, on dev `00e5dde`).
 
 ## Hardware checks before flight (HITL)
 
