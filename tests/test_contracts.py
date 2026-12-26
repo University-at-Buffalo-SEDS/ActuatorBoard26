@@ -113,7 +113,7 @@ class FirmwareContracts(unittest.TestCase):
         self.assertIn("GIT_TAG ${SEDSNET_GIT_REF}", cmake)
         self.assertIn('set(SEDSNET_GIT_REF "main" CACHE STRING', (ROOT / "cmake/sedsnet_source.cmake").read_text())
         self.assertIn("FetchContent_Declare(\n    sedslaunchcore", cmake)
-        self.assertIn("GIT_TAG 69fe9be82cec8ddd6e66264106b77365d0d78ae1", cmake)
+        self.assertIn("GIT_TAG ae6c7b281a79af5988c7dda25e958274aad1377d", cmake)
         self.assertIn("launchcore_require_strict_api", cmake)
 
     def test_launchcore4_single_bootloader_in_both_images(self):
@@ -123,7 +123,7 @@ class FirmwareContracts(unittest.TestCase):
         # nor opts out; the actuator board has no room for two.
         self.assertIn("#define LAUNCHCORE_BOOTLOADER_COPIES 0", config)
         self.assertNotIn("LAUNCHCORE_FIRST_STAGE_HANDOFF", config)
-        self.assertIn("#define LAUNCHCORE_BOOTLOADER_VERSION 2u", config)
+        self.assertIn("#define LAUNCHCORE_BOOTLOADER_VERSION 3u", config)
         # The application's LaunchCore sources read the same options.
         self.assertEqual(cmake.count('LAUNCHCORE_CONFIG_FILE="launchcore_config.h"'), 2)
 
