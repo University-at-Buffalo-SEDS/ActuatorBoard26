@@ -849,6 +849,17 @@ static UINT thread_comm_apply_managed_flight_state_impl(uint8_t flight_state, ui
         (void)tx_mutex_put(&g_thread_comm_state_mutex);
         return TX_QUEUE_ERROR;
     }
+    /* While this board's own flight state is past Launch (InFlight, Landed;
+     * the retired 8..12 and 14 count too, though the network maps them to
+     * InFlight/Landed before they get here) the Aborted state is refused also
+     * with the launch latch clear, in RAM only. This refusal is final for a
+     * network write (acknowledged, not retransmitted); with the launch latch
+     * set the branch above refuses first and the station retries. A manual
+     * ABORT packet still acts in every state. */
+    if (flight_state == ACTUATOR_FLIGHT_STATE_ABORTED && flight_state_past_launch(g_thread_comm_flight_state)) {
+        (void)tx_mutex_put(&g_thread_comm_state_mutex);
+        return network ? THREAD_COMM_STALE_TIMESTAMP : TX_QUEUE_ERROR;
+    }
     /* Launch from the network switches no automatic abort off (the launch may
      * not have gone through), and only a launch confirmed by the Valve Board
      * sets the verified latch (launch_link.c). InFlight or Landed switch them

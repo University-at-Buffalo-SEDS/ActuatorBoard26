@@ -139,6 +139,12 @@ int main(void)
             assert(thread_comm_request_local_abort(2U, 1ULL, 123456ULL, 0U, 0U, 0ULL, 0U) == 0U);
             assert(thread_comm_get_abort() == 0U && retained_abort == 0U);
             assert(retained_launch == 0U);
+            /* A network Aborted flight state past Launch is refused too, also
+             * without the launch latch: nothing latches, the state stays, and
+             * the refusal is final (acknowledged, not retransmitted). */
+            assert(thread_comm_apply_network_flight_state(ACTUATOR_FLIGHT_STATE_ABORTED, 8005ULL + i) == THREAD_COMM_STALE_TIMESTAMP);
+            assert(thread_comm_get_flight_state() == past_launch[i]);
+            assert(thread_comm_get_abort() == 0U && retained_abort == 0U && retained_launch == 0U);
         }
         assert(thread_comm_apply_network_flight_state(ACTUATOR_FLIGHT_STATE_IN_FLIGHT, 8010ULL) == TX_SUCCESS);
         assert(thread_comm_request_manual_abort_original_utc(0ULL) == TX_SUCCESS);

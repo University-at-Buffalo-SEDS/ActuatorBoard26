@@ -69,7 +69,9 @@ it does not unlock the board or command outputs. Then remove all board power,
 including USB/backfeed and any independent VBAT supply, and restore power.
 The hardware backup-domain reset clears the board latch. Repeat the operation
 checks before filling. Leaving the station in Aborted can relatch a restarted
-board as soon as it receives the shared state.
+board as soon as it receives the shared state. A restarted board is in Startup,
+so the refusal of Aborted past Launch (InFlight or Landed) does not survive a
+restart.
 
 Host tests model retained registers across reset classes and interrupted
 marker writes. Both factory images build on macOS. Physical power removal,

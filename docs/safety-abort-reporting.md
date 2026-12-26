@@ -45,8 +45,19 @@ Launch (InFlight or Landed) also switches every automatic Abort off, in RAM only
 after a full power loss in flight the launch latch reads clear, and the station's
 InFlight or Landed keeps the heartbeat, Hall, overpressure and received
 `SEDS_AUTO_ABORT_V1` aborts off. It does not set the launch latch, and a manual
-Abort still acts in every state (`tests/test_thread_comm.c`). Step 1 stops only for a
-confirmed Launch, until its igniter sequence is complete. A latch left by a reset
+Abort still acts in every state (`tests/test_thread_comm.c`). While the board's
+own flight state is past Launch (InFlight or Landed) it also refuses a network
+Aborted flight state, in RAM only and also with the launch latch clear. With the
+launch latch clear this refusal is final: the packet is acknowledged, not
+retransmitted. With the launch latch set, the latch rule refuses Aborted first and
+the station retries it. Before Launch (Startup, Idle, Fill, Armed and Launch
+itself) Aborted latches as before, and again once the station has set the state
+back to Startup or Idle. The refusal therefore does not cover two cases: after a
+reset or power loss post-launch the board starts in Startup, so a station Aborted
+latches it; and a station that steps the state back to Launch while the launch
+latch is clear, then sends Aborted, latches it too. A manual ABORT packet acts in
+every state (`tests/test_aborted_state_post_launch.py`).
+Step 1 stops only for a confirmed Launch, until its igniter sequence is complete. A latch left by a reset
 after a Launch does not stop it.
 
 ## Launch confirmation between the two boards
