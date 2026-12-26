@@ -11,8 +11,11 @@
  * Fill and Armed are the pad states before Launch.
  *
  * A failure is counted and logged, nothing else: no launch, valve or abort
- * path waits on it, and store readiness is not touched. A busy store (another
- * owner holds it) is retried on the next pass while the state lasts.
+ * path waits on it, and the result does not change store readiness
+ * (persistent_store_try_reserve does not go through result()). A busy store
+ * (another owner holds it) is retried on the next pass while the state lasts;
+ * if it stays busy until the state leaves Fill and Armed, the reserve is
+ * skipped without a report (g_pad_compact_busy counts the busy passes).
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -25,7 +28,8 @@
 /* Store writes possible from Fill on, twice over:
  * - the flight state (1 byte): Armed, Launch, InFlight, Landed, Aborted and
  *   back to Idle/Fill, 8 changes;
- * - the fill settings (16 bytes, twice: the operator can change them in Fill);
+ * - the fill settings (16 bytes, twice): refused outside Startup and Idle,
+ *   so not written from Fill on; kept as margin;
  * - the recovery floor (16 bytes) and the recovery boot generation (8 bytes).
  * 816 B of a 2 KiB bank. */
 #define PAD_COMPACT_FLIGHT_STATES 8u
