@@ -1,4 +1,10 @@
 #pragma once
+/* Longest ABORT text this board sends, in bytes: the station's
+ * MAX_ABORT_PAYLOAD_BYTES. A copy the station relays then always fits one
+ * 192 B radio frame and is never chunked. The board's only ABORT text is its
+ * automatic report (telemetry_thread.c), held to this at compile time. */
+#define TELEMETRY_ABORT_TEXT_MAX 96U
+
 #include "board_commands.h"
 #ifdef TELEMETRY_ENABLED
 #include "sedsnet_config.h"
