@@ -1,7 +1,7 @@
 # LaunchCore 3.0 security model
 
 ActuatorBoard26 runs the SEDS LaunchCore 3.0 security model (LaunchCore 4.1.0
-plus the store reserve, `863a26a` on LaunchCore's `launchcore-persist-reserve`
+plus the store reserve, `3d24b6c` on LaunchCore's `launchcore-persist-reserve`
 branch until it is released as 4.2.0, pinned in `CMakeLists.txt`): the
 bootloader checks an Ed25519 signature on every application image it installs
 or boots, and trusts only the team signing key. LaunchCore's own documents
@@ -228,7 +228,7 @@ the journaled one every write uses (commit word last), so a power cut in it is
 undone by the boot repair. `tests/test_pad_compact.py` runs the real module on
 the pinned LaunchCore store with the Actuator Board's geometry: the flight's
 writes erase on a nearly full store without the reserve and erase nothing
-after it. Release application with it: 450,964 B of 456,192 (5,228 B free).
+after it. Release application with it: 451,412 B of 456,192 (4,780 B free).
 
 ## Hardware checks before flight (HITL)
 
