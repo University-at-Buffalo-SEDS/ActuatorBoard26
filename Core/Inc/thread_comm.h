@@ -100,6 +100,13 @@ static inline uint8_t flight_state_launched(uint8_t state)
                      state == ACTUATOR_FLIGHT_STATE_IN_FLIGHT);
 }
 
+/* Past Launch: InFlight, Landed and the retired post-launch values. Launch
+ * itself is excluded: a station Launch may not have gone through. */
+static inline uint8_t flight_state_past_launch(uint8_t state)
+{
+    return (uint8_t)(flight_state_launched(state) && state != ACTUATOR_FLIGHT_STATE_LAUNCH);
+}
+
 /* Progress order: Launch (7) < InFlight (16) < Landed (13). InFlight ranks
  * with the retired in-flight values it replaces (8..12). */
 static inline uint8_t flight_state_rank(uint8_t state)

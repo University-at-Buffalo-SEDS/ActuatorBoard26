@@ -24,6 +24,10 @@ class AutomaticAbortOriginTests(unittest.TestCase):
         start = header.index('typedef enum {')
         end = header.index(';', header.index('}', start)) + 1
         source = source.replace('@@ENUM@@', header[start:end])
+        launched = [function(ROOT / 'Core/Inc/thread_comm.h', 'static inline uint8_t flight_state_launched('),
+                    function(ROOT / 'Core/Inc/thread_comm.h', 'static inline uint8_t flight_state_past_launch('),
+                    function(ROOT / 'Core/Src/thread_comm.c', 'static uint8_t automatic_abort_launched_locked(')]
+        source = source.replace('@@LAUNCHED@@', '\n'.join(launched))
         source = source.replace('@@DIAGNOSTIC_HEADER@@', (ROOT / 'Core/Inc/safety_diagnostics.h').read_text())
         clock = (ROOT / 'Core/Src/telemetry_event_clock.c').read_text()
         clock = '\n'.join(line for line in clock.splitlines() if not line.startswith('#include'))

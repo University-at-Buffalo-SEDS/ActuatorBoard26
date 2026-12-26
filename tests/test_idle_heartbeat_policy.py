@@ -73,7 +73,7 @@ static unsigned tx_mutex_put(TX_MUTEX*m){(void)m;return TX_SUCCESS;}
 void main_task_force_outputs_safe_off(void) { calls++; }
 static uint32_t safety_sample_mismatch_mask(const safety_adc_sample_t *sample) { return sample->value; }
 '''
-        code += states + '\n' + function(shared, 'thread_comm_latch_abort_locked') + '\n' + function(shared, 'thread_comm_abort_allowed') + '\n' + function(shared, 'thread_comm_request_automatic_abort') + '\n' + function(shared, 'thread_comm_request_heartbeat_abort') + '\n' + function(shared, 'thread_comm_request_local_abort') + '\n'
+        code += states + '\n' + function(header, 'flight_state_launched') + '\n' + function(header, 'flight_state_past_launch') + '\n' + function(shared, 'automatic_abort_launched_locked') + '\n' + function(shared, 'thread_comm_latch_abort_locked') + '\n' + function(shared, 'thread_comm_abort_allowed') + '\n' + function(shared, 'thread_comm_request_automatic_abort') + '\n' + function(shared, 'thread_comm_request_heartbeat_abort') + '\n' + function(shared, 'thread_comm_request_local_abort') + '\n'
         code += function(safety, 'safety_check_heartbeat') + '\n'
         code += function(safety, 'safety_process_adc_sample') + r'''
 static void reset(void) {
@@ -86,13 +86,16 @@ static void reset(void) {
 int main(void) {
     for (state=0; state<=255; state++) {
         reset();
-        /* Only a confirmed launch switches them off, never the flight state. */
-        unsigned shared_allowed=state>ACTUATOR_FLIGHT_STATE_STARTUP;
-        unsigned heartbeat_allowed=state>ACTUATOR_FLIGHT_STATE_IDLE;
+        /* A confirmed launch switches them off, and in RAM a flight state
+         * past Launch (InFlight, Landed); Launch itself does not. */
+        unsigned past=flight_state_past_launch((uint8_t)state);
+        unsigned shared_allowed=state>ACTUATOR_FLIGHT_STATE_STARTUP&&!past;
+        unsigned heartbeat_allowed=state>ACTUATOR_FLIGHT_STATE_IDLE&&!past;
         assert(thread_comm_abort_allowed()==shared_allowed);
         safety_check_heartbeat();
         assert(aborted==heartbeat_allowed && calls==0);
-        assert(safety_heartbeat_timeout_count==heartbeat_allowed);
+        /* The timeout is still counted; only the claim is refused. */
+        assert(safety_heartbeat_timeout_count==(state>ACTUATOR_FLIGHT_STATE_IDLE));
         assert(g_safety_first_abort.reason==(heartbeat_allowed ? SAFETY_ABORT_HEARTBEAT : 0));
         reset(); heartbeat=0;
         safety_heartbeat_missing_since_ms=now_ms; safety_check_heartbeat(); assert(!aborted);

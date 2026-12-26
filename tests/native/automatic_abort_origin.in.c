@@ -54,6 +54,7 @@ static UINT thread_comm_request_manual_abort(void){thread_comm_latch_abort_locke
 static inline int telemetry_router_enter(void){return 1;}
 static inline int telemetry_router_leave(void){return 1;}
 @@ENUM@@
+@@LAUNCHED@@
 @@DIAGNOSTIC_HEADER@@
 volatile safety_abort_diagnostic_t g_safety_first_abort;
 typedef struct {uint64_t original_utc;uint32_t reason,epoch,lease;} thread_comm_safety_report_t;

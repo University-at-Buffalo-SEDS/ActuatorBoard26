@@ -74,6 +74,14 @@ static uint8_t g_bootstrap_finalizing;
 static bool bootstrap_state_release(void);
 static uint8_t safety_launch_inhibit_locked(void);
 static uint8_t g_thread_comm_flight_state = ACTUATOR_FLIGHT_STATE_STARTUP;
+/* No automatic Abort once the vehicle has launched: the verified launch latch
+ * says so, or (RAM only) the flight state is past Launch, as after a full power
+ * loss in flight with the station's InFlight or Landed. The verified latch is
+ * not touched by this. Manual Abort never asks. Called under the state owner. */
+static uint8_t automatic_abort_launched_locked(void)
+{
+    return (uint8_t)(board_launch_latch_is_set() != 0U || flight_state_past_launch(g_thread_comm_flight_state));
+}
 /* One original accepted operation. Completion preserves continuity; only an
  * explicit Stop/reset revokes it. No backup-marker-only/warm-boot replay. */
 enum {LAUNCH_NONE,LAUNCH_PENDING,LAUNCH_TAKEN,LAUNCH_RUNNING,LAUNCH_COMPLETED};
@@ -376,7 +384,7 @@ uint8_t thread_comm_request_local_abort(uint32_t reason, uint64_t at_ms,
     /* Link loss: at Startup/Idle only after a link-loss close, and never when a
      * newer heartbeat arrived. No ABORT is sent for it: the Valve Board would
      * open Dump and Vent at once instead of waiting its own 10 s. */
-    if (!g_safety_report_closing && !board_launch_latch_is_set() && !g_thread_comm_abort &&
+    if (!g_safety_report_closing && !automatic_abort_launched_locked() && !g_thread_comm_abort &&
         (heartbeat_only ? (heartbeat_ms == g_thread_comm_groundstation_heartbeat_ms &&
                            (g_link_closed || g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_IDLE))
                         : g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_STARTUP)) {
@@ -396,7 +404,7 @@ uint8_t thread_comm_safety_report_claim(thread_comm_safety_report_t *out)
     if (!out || !g_thread_comm_initialized ||
         tx_mutex_get(&g_thread_comm_state_mutex, TX_NO_WAIT) != TX_SUCCESS) return 0U;
     uint8_t claimed = 0U;
-    if (!g_safety_report_closing && !g_recovery_pending && !board_launch_latch_is_set() &&
+    if (!g_safety_report_closing && !g_recovery_pending && !automatic_abort_launched_locked() &&
         g_thread_comm_abort && g_safety_report.reason && g_safety_report.epoch &&
         g_safety_report.epoch == g_thread_comm_recovery_epoch && !g_safety_report_inflight_lease &&
         g_safety_report_last_lease != UINT32_MAX) {
@@ -663,7 +671,7 @@ uint8_t thread_comm_request_automatic_abort(uint8_t overpressure)
         tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) {
         return 0U;
     }
-    if (g_safety_report_closing == 0U && board_launch_latch_is_set() == 0U && g_thread_comm_abort == 0U &&
+    if (g_safety_report_closing == 0U && automatic_abort_launched_locked() == 0U && g_thread_comm_abort == 0U &&
         (overpressure || g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_STARTUP)) {
         thread_comm_latch_abort_locked(0U, overpressure ? LX_ABORT_PRESSURE : LX_WRONG_STATE);
         claimed = 1U;
@@ -682,7 +690,7 @@ uint8_t thread_comm_request_heartbeat_abort(void)
         tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) {
         return 0U;
     }
-    if (g_safety_report_closing == 0U && board_launch_latch_is_set() == 0U && g_thread_comm_abort == 0U &&
+    if (g_safety_report_closing == 0U && automatic_abort_launched_locked() == 0U && g_thread_comm_abort == 0U &&
         g_thread_comm_flight_state > ACTUATOR_FLIGHT_STATE_IDLE) {
         thread_comm_latch_abort_locked(0U, LX_ABORT_LINK);
         claimed = 1U;
@@ -841,8 +849,10 @@ static UINT thread_comm_apply_managed_flight_state_impl(uint8_t flight_state, ui
         (void)tx_mutex_put(&g_thread_comm_state_mutex);
         return TX_QUEUE_ERROR;
     }
-    /* Launch, InFlight or Landed from the network switches no automatic abort
-     * off: only a launch confirmed by the Valve Board does (launch_link.c). */
+    /* Launch from the network switches no automatic abort off (the launch may
+     * not have gone through), and only a launch confirmed by the Valve Board
+     * sets the verified latch (launch_link.c). InFlight or Landed switch them
+     * off in RAM (automatic_abort_launched_locked). */
     g_thread_comm_flight_state = flight_state;
     if (flight_state == ACTUATOR_FLIGHT_STATE_ABORTED) thread_comm_latch_abort_locked(0U, LX_WRONG_STATE);
     return tx_mutex_put(&g_thread_comm_state_mutex);
@@ -871,7 +881,7 @@ uint8_t thread_comm_get_flight_state(void)
 uint8_t thread_comm_abort_allowed(void)
 {
     const uint8_t flight_state = thread_comm_get_flight_state();
-    return ((board_launch_latch_is_set() == 0U) &&
+    return ((board_launch_latch_is_set() == 0U) && !flight_state_past_launch(flight_state) &&
             (flight_state > ACTUATOR_FLIGHT_STATE_STARTUP))
                ? 1U
                : 0U;
@@ -881,7 +891,7 @@ uint8_t thread_comm_abort_allowed(void)
 uint8_t thread_comm_heartbeat_abort_allowed(void)
 {
     const uint8_t flight_state = thread_comm_get_flight_state();
-    return ((board_launch_latch_is_set() == 0U) &&
+    return ((board_launch_latch_is_set() == 0U) && !flight_state_past_launch(flight_state) &&
             (flight_state > ACTUATOR_FLIGHT_STATE_IDLE))
                ? 1U
                : 0U;

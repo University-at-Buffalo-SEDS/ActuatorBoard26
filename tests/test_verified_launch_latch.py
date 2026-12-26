@@ -111,10 +111,17 @@ int main(int argc,char**argv){
   assert(thread_comm_apply_managed_flight_state(13)==TX_SUCCESS&&thread_comm_get_flight_state()==13);
   assert(thread_comm_apply_managed_flight_state(16)!=TX_SUCCESS&&thread_comm_get_flight_state()==13);
   assert(!thread_comm_get_abort());return 0;}
- if(!strcmp(scenario,"state_only")){ /* Launch, InFlight or Landed as flight state is no launch: no mark, every abort stays. */
+ if(!strcmp(scenario,"state_only")){ /* Launch, InFlight or Landed as flight state is no launch: no mark. On the
+  * VB every abort stays; on the AB InFlight and Landed switch the automatic aborts off in RAM. */
   static const uint8_t states[]={7,16,13};
   for(unsigned i=0;i<3;i++){assert((i?thread_comm_apply_managed_flight_state(states[i]):thread_comm_set_flight_state(states[i]))==TX_SUCCESS&&thread_comm_get_flight_state()==states[i]);
-   assert(!board_launch_latch_is_set()&&!test_tamp.BKP28R&&!test_tamp.BKP29R&&thread_comm_abort_allowed()&&thread_comm_heartbeat_abort_allowed());}
+   assert(!board_launch_latch_is_set()&&!test_tamp.BKP28R&&!test_tamp.BKP29R);
+#ifdef VB
+   assert(thread_comm_abort_allowed()&&thread_comm_heartbeat_abort_allowed());}
+#else
+   assert(thread_comm_abort_allowed()==(i==0U)&&thread_comm_heartbeat_abort_allowed()==(i==0U));
+   assert(i==0U||!thread_comm_request_automatic_abort(0U));}
+#endif
   assert(thread_comm_apply_managed_flight_state(6)==TX_SUCCESS&&thread_comm_apply_managed_flight_state(7)==TX_SUCCESS);
   assert(thread_comm_request_automatic_abort(0U)==1&&thread_comm_get_abort());return 0;}
 #ifdef VB

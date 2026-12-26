@@ -138,7 +138,7 @@ static UINT launch_request(void){LAUNCH_REQUEST}
 int main(void){
  for(unsigned phase=0;phase<256;phase++){
   reset_power();assert(thread_comm_set_flight_state((uint8_t)phase)==TX_SUCCESS);
-  const unsigned allowed=phase>STATE_STARTUP; /* The flight state alone switches nothing off. */
+  const unsigned allowed=AUTO_PHASE_ALLOWED; /* Launch alone switches nothing off; on the AB a state past Launch does (RAM only). */
   try_automatic_effect();assert(claimed_effects==allowed);assert(thread_comm_get_abort()==allowed);
  }
  reset_power();launched();
@@ -243,7 +243,8 @@ int main(void){
  assert(launch_request()!=TX_SUCCESS&&board_launch_latch_is_set());
  try_automatic_effect();assert(!claimed_effects&&!thread_comm_get_abort());
 
- /* Overpressure (VB 850/950 command or GS): Abort in every state without a confirmed launch. */
+ /* Overpressure (VB 850/950 command or GS): Abort in every state without a confirmed launch,
+  * except a state past Launch (InFlight, Landed), which switches it off in RAM. */
  const uint8_t over_cmd[1]={CMD_OVERPRESSURE_ABORT|THREAD_COMM_AUTOMATIC_TAG};
  const uint8_t over_report[]="SEDS_AUTO_ABORT_V1:tank overpressure";
  const uint8_t generic_report[]="SEDS_AUTO_ABORT_V1:heartbeat timeout";
@@ -252,7 +253,7 @@ int main(void){
   SedsPacketView op=wire?(SedsPacketView){.ty=SEDS_DT_ABORT,.payload=over_report,.payload_len=sizeof over_report-1,.timestamp=1234}
                         :(SedsPacketView){.ty=SEDS_DT_ACTUATOR_COMMAND,.payload=over_cmd,.payload_len=1,.timestamp=1234};
   assert((wire?Abort_handler(&op,0):Valve_Command_handler(&op,0))==SEDS_OK);
-  assert(thread_comm_get_abort());
+  assert(thread_comm_get_abort()==!flight_state_past_launch((uint8_t)phase));
   thread_comm_msg_t none;assert(thread_comm_receive(&none,TX_NO_WAIT)!=TX_SUCCESS);
  }
  /* Other automatic reports keep the Startup exclusion. */
@@ -273,6 +274,7 @@ int main(void){
 '''
         code=code.replace('LAUNCH_REQUEST',request).replace('EXTRA',extra)
         code=code.replace('AUTO_ARG','0U' if ab else '')
+        code=code.replace('AUTO_PHASE_ALLOWED','phase>STATE_STARTUP&&!flight_state_past_launch((uint8_t)phase)' if ab else 'phase>STATE_STARTUP')
         code=code.replace('OVERPRESSURE_WIRE',r'''if(raw==CMD_OVERPRESSURE_ABORT){assert(result==SEDS_OK&&thread_comm_get_abort()&&thread_comm_receive(&received,TX_NO_WAIT)!=TX_SUCCESS);continue;}''' if ab else '')
         code=code.replace('AUTO_ALLOWED','raw==9U||raw==10U||raw==12U||raw==13U' if ab else 'raw<=5U')
         code=code.replace('AUTO_CMD','CMD_NITROGEN_CLOSE' if ab else 'CMD_PILOT_CLOSE').replace('BAD_AUTO','CMD_IGNITER_SEQUENCE' if ab else 'CMD_SEQUENCE')

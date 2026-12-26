@@ -115,6 +115,37 @@ int main(void)
     assert(outputs.n20_on == 1U && outputs.n2_on == 0U && outputs.igniter_on == 1U);
     assert(thread_comm_note_groundstation_heartbeat(123456ULL) == TX_SUCCESS);
     assert(thread_comm_get_groundstation_heartbeat_ms() == 123456ULL);
+
+    /* Full power loss after Launch: the backup-register launch latch reads
+     * clear, and the station's flight state says InFlight. No automatic Abort
+     * may latch (heartbeat, Hall, overpressure, received AUTO ABORT), the
+     * verified latch stays untouched, and a manual Abort still acts. */
+    {
+        assert(retained_launch == 0U && thread_comm_get_abort() == 0U);
+        /* The station's Launch alone keeps them armed: the launch may not
+         * have gone through. */
+        assert(thread_comm_apply_network_flight_state(ACTUATOR_FLIGHT_STATE_LAUNCH, 8000ULL) == TX_SUCCESS);
+        assert(thread_comm_abort_allowed() == 1U && thread_comm_heartbeat_abort_allowed() == 1U);
+        const uint8_t past_launch[] = {ACTUATOR_FLIGHT_STATE_IN_FLIGHT, ACTUATOR_FLIGHT_STATE_LANDED};
+        for (unsigned i = 0U; i < sizeof past_launch; ++i) {
+            assert(thread_comm_apply_network_flight_state(past_launch[i], 8001ULL + i) == TX_SUCCESS);
+            assert(thread_comm_get_flight_state() == past_launch[i]);
+            assert(thread_comm_abort_allowed() == 0U);
+            assert(thread_comm_heartbeat_abort_allowed() == 0U);
+            assert(thread_comm_request_automatic_abort(0U) == 0U);
+            assert(thread_comm_request_automatic_abort(1U) == 0U);
+            assert(thread_comm_request_heartbeat_abort() == 0U);
+            assert(thread_comm_request_local_abort(1U, 1ULL, 123456ULL, 0U, 0U, 0ULL, 1U) == 0U);
+            assert(thread_comm_request_local_abort(2U, 1ULL, 123456ULL, 0U, 0U, 0ULL, 0U) == 0U);
+            assert(thread_comm_get_abort() == 0U && retained_abort == 0U);
+            assert(retained_launch == 0U);
+        }
+        assert(thread_comm_apply_network_flight_state(ACTUATOR_FLIGHT_STATE_IN_FLIGHT, 8010ULL) == TX_SUCCESS);
+        assert(thread_comm_request_manual_abort_original_utc(0ULL) == TX_SUCCESS);
+        assert(thread_comm_get_abort() == 1U && retained_abort == 1U);
+        assert(retained_launch == 0U);
+    }
+
     assert(thread_comm_set_abort(1U) == TX_SUCCESS);
     assert(thread_comm_set_abort(0U) == TX_SUCCESS);
     assert(thread_comm_get_abort() == 1U);

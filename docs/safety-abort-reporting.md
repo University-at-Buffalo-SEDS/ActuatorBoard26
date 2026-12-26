@@ -40,7 +40,12 @@ once and repeats in every status reply. Reset all boards clears it.
 
 No automatic Abort is latched once the launch latch is set. Only a Launch confirmed
 with the Valve Board sets it (below). The flight state Launch alone switches nothing
-off, and a Launch that did not go through leaves no latch. Step 1 stops only for a
+off, and a Launch that did not go through leaves no latch. A flight state past
+Launch (InFlight or Landed) also switches every automatic Abort off, in RAM only:
+after a full power loss in flight the launch latch reads clear, and the station's
+InFlight or Landed keeps the heartbeat, Hall, overpressure and received
+`SEDS_AUTO_ABORT_V1` aborts off. It does not set the launch latch, and a manual
+Abort still acts in every state (`tests/test_thread_comm.c`). Step 1 stops only for a
 confirmed Launch, until its igniter sequence is complete. A latch left by a reset
 after a Launch does not stop it.
 
