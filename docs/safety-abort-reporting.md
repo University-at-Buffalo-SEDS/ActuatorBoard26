@@ -62,6 +62,22 @@ every state (`tests/test_aborted_state_post_launch.py`).
 Step 1 stops only for a confirmed Launch, until its igniter sequence is complete. A latch left by a reset
 after a Launch does not stop it.
 
+After a full power loss in flight (VBAT included) the board starts in Startup and stays there until
+the station sends InFlight again (it re-sends its flight state); until then
+neither the launch latch nor a post-Launch flight state switches anything off.
+In that window the Startup state itself keeps the other automatic aborts from
+latching: the heartbeat abort needs a state above Idle or an earlier link-loss
+close, which the power cycle cleared, and the Hall and received automatic
+aborts need a state above Startup (`thread_comm_request_local_abort`,
+`thread_comm_request_automatic_abort`). Of the automatic aborts, only the
+overpressure clause bypasses the state check and can still latch Abort. Its two sources are the station's tagged overpressure
+command (`ACTUATOR_COMMAND` 16 | 0x80), which the station refuses to send after
+Launch, and the Valve Board's `SEDS_AUTO_ABORT_V1:tank overpressure` report.
+Once InFlight arrives that clause is off as well. A manual Abort acts throughout,
+and a network Aborted flight state also latches in this Startup window (the gap
+noted in the paragraph above). With VBAT held the launch latch survives the
+power cycle, so the overpressure clause is off too.
+
 ## Launch confirmation between the two boards
 
 The Valve Board and the Actuator Board agree on a Launch before anything fires
