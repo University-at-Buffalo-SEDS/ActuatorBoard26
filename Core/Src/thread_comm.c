@@ -847,15 +847,21 @@ static UINT thread_comm_apply_managed_flight_state_impl(uint8_t flight_state, ui
          (flight_state == ACTUATOR_FLIGHT_STATE_ABORTED ||
           flight_state_rank(flight_state) < flight_state_rank(g_thread_comm_flight_state)))) {
         (void)tx_mutex_put(&g_thread_comm_state_mutex);
-        return TX_QUEUE_ERROR;
+        /* A network Aborted refused only by the launch latch is final: the
+         * handler answers SEDS_PERMISSION_DENIED and SEDSnet acknowledges it
+         * (board_recovery_acked_refusal), so the station stops resending.
+         * Pending configuration or recovery stays retryable. */
+        return (network && flight_state == ACTUATOR_FLIGHT_STATE_ABORTED && g_fill_configuration_pending == 0U &&
+                g_recovery_pending == 0U && g_thread_comm_abort == 0U)
+                   ? THREAD_COMM_STALE_TIMESTAMP
+                   : TX_QUEUE_ERROR;
     }
     /* While this board's own flight state is past Launch (InFlight, Landed;
      * the retired 8..12 and 14 count too, though the network maps them to
      * InFlight/Landed before they get here) the Aborted state is refused also
      * with the launch latch clear, in RAM only. This refusal is final for a
-     * network write (acknowledged, not retransmitted); with the launch latch
-     * set the branch above refuses first and the station retries. A manual
-     * ABORT packet still acts in every state. */
+     * network write (acknowledged, not retransmitted), like the latch-set one
+     * above. A manual ABORT packet still acts in every state. */
     if (flight_state == ACTUATOR_FLIGHT_STATE_ABORTED && flight_state_past_launch(g_thread_comm_flight_state)) {
         (void)tx_mutex_put(&g_thread_comm_state_mutex);
         return network ? THREAD_COMM_STALE_TIMESTAMP : TX_QUEUE_ERROR;

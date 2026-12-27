@@ -9,6 +9,13 @@ Launch itself, which may not have gone through) Aborted latches as before, and
 it does again once the station has set the state back to Startup or Idle. A
 manual ABORT packet acts in every state.
 
+With the verified launch latch set, the latch rule refuses a network Aborted
+first. That refusal is final too: thread_comm answers
+THREAD_COMM_STALE_TIMESTAMP, Flight_State_handler turns it into
+SEDS_PERMISSION_DENIED and board_recovery_acked_refusal hands SEDSnet SEDS_OK,
+so SEDSnet's own reliable delivery acknowledges it and the station stops
+resending. Managed writes and rank regressions keep TX_QUEUE_ERROR.
+
 Actual thread_comm.c; storage, backup registers and ThreadX are host fixtures
 as in test_thread_comm.c. Each case runs in a fresh process. Actuator Board
 only: the Valve Board keeps admitting Aborted after Launch.
@@ -20,6 +27,7 @@ import tempfile
 import unittest
 
 from board_identity import BOARD_REPOSITORY
+import test_aborted_flight_state_in_abort as handler
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,6 +35,7 @@ HARNESS = r'''
 #include "thread_comm.h"
 #include <assert.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 bool persistent_store_controls_ready(void) { return true; }
@@ -78,6 +87,24 @@ int main(int argc, char **argv)
     const uint8_t state = (uint8_t)atoi(argv[2]);
     TX_BYTE_POOL pool = {0};
     assert(thread_comm_init(&pool) == TX_SUCCESS);
+    if (!strcmp(scenario, "latch_code") || !strcmp(scenario, "latch_set")) {
+        /* A Launch confirmed with the Valve Board: the verified latch is set. */
+        assert(net(ACTUATOR_FLIGHT_STATE_LAUNCH) == TX_SUCCESS);
+        retained_launch = 1U;
+        if (state != ACTUATOR_FLIGHT_STATE_LAUNCH) assert(net(state) == TX_SUCCESS);
+        const UINT refused = net(ACTUATOR_FLIGHT_STATE_ABORTED);
+        if (!strcmp(scenario, "latch_code")) { printf("%u\n", refused); return 0; }
+        assert(refused == THREAD_COMM_STALE_TIMESTAMP);
+        assert(thread_comm_get_flight_state() == state && !thread_comm_get_abort() && !retained_abort);
+        /* Unchanged: managed Aborted and a rank regression stay TX_QUEUE_ERROR. */
+        assert(thread_comm_apply_managed_flight_state(ACTUATOR_FLIGHT_STATE_ABORTED) == TX_QUEUE_ERROR);
+        if (state != ACTUATOR_FLIGHT_STATE_LAUNCH) assert(net(ACTUATOR_FLIGHT_STATE_LAUNCH) == TX_QUEUE_ERROR);
+        assert(thread_comm_get_flight_state() == state && !thread_comm_get_abort());
+        /* The manual ABORT packet still acts. */
+        assert(thread_comm_request_manual_abort_original_utc(stamp) == TX_SUCCESS);
+        assert(thread_comm_get_abort() && retained_abort && retained_launch);
+        return 0;
+    }
     reach(state);
     if (!strcmp(scenario, "aborted_latches")) {
         assert(net(ACTUATOR_FLIGHT_STATE_ABORTED) == TX_SUCCESS);
@@ -164,6 +191,44 @@ class AbortedStatePastLaunchTests(unittest.TestCase):
             for back in (0, 1):
                 with self.subTest(past=past, back=back):
                     self.case('reset_then_latches', past, {**os.environ, 'RESET_STATE': str(back)})
+
+    def test_launch_latch_refusal_is_final_for_the_network(self):
+        for state in (7, 16, 13):
+            with self.subTest(state=state):
+                self.case('latch_set', state)
+
+    def test_launch_latch_refusal_is_acknowledged_through_the_handler(self):
+        """The code thread_comm returns, through the actual Flight_State_handler
+        and board_recovery_acked_refusal: SEDS_OK (acknowledged) and counted."""
+        code = subprocess.run([str(self.exe), 'latch_code', '16'], capture_output=True, text=True, check=True)
+        result = int(code.stdout.strip())
+        stub = ('static UINT thread_comm_apply_network_flight_state(uint8_t s,uint64_t t){(void)t;applies++;'
+                'if(s==FLIGHT_STATE_NET_ABORTED)abort_latched=1;return TX_SUCCESS;}')
+        assert stub in handler.HARNESS
+        harness = handler.HARNESS.replace(stub, 'static UINT thread_comm_apply_network_flight_state(uint8_t s,uint64_t t)'
+                                          '{(void)s;(void)t;applies++;return %uU;}' % result)
+        telemetry = (ROOT / 'Core/Src/telemetry.c').read_text()
+        transport = (ROOT / 'Core/Src/board_recovery_transport.c').read_text()
+        code = (harness + handler.function(telemetry, 'Flight_State_handler') + '\n'
+                + 'static volatile uint32_t g_reliable_refusal_count;\n'
+                + handler.function(transport, 'board_recovery_acked_refusal') + '\n' + r'''
+int main(void){
+  uint8_t v=FLIGHT_STATE_NET_ABORTED;
+  SedsPacketView p={.ty=SEDS_DT_FLIGHT_STATE,.payload=&v,.payload_len=1,.timestamp=1767225835790ULL};
+  const SedsResult raw=Flight_State_handler(&p,0);
+  assert(applies==1&&!abort_latched);
+  assert(raw==SEDS_PERMISSION_DENIED);
+  assert(board_recovery_acked_refusal(raw)==SEDS_OK&&g_reliable_refusal_count==1U);
+  return 0;
+}
+''')
+        with tempfile.TemporaryDirectory() as d:
+            exe = str(Path(d) / 't')
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+                            '-fsanitize=address,undefined', '-I', str(ROOT / 'Core/Inc'), '-x', 'c', '-', '-o', exe],
+                           input=code, text=True, check=True)
+            run = subprocess.run([exe], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f'thread_comm code {result}: {run.stdout}{run.stderr}')
 
 
 if __name__ == '__main__':

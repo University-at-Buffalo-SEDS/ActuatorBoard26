@@ -48,9 +48,11 @@ InFlight or Landed keeps the heartbeat, Hall, overpressure and received
 Abort still acts in every state (`tests/test_thread_comm.c`). While the board's
 own flight state is past Launch (InFlight or Landed) it also refuses a network
 Aborted flight state, in RAM only and also with the launch latch clear. With the
-launch latch clear this refusal is final: the packet is acknowledged, not
-retransmitted. With the launch latch set, the latch rule refuses Aborted first and
-the station retries it. Before Launch (Startup, Idle, Fill, Armed and Launch
+launch latch set, the latch rule refuses Aborted first. Either refusal is final:
+the handler answers `SEDS_PERMISSION_DENIED`, which SEDSnet's automatic delivery
+acknowledges (`board_recovery_acked_refusal`), so the station does not keep
+resending it. A refusal while configuration or recovery is pending stays
+retryable. Before Launch (Startup, Idle, Fill, Armed and Launch
 itself) Aborted latches as before, and again once the station has set the state
 back to Startup or Idle. The refusal therefore does not cover two cases: after a
 reset or power loss post-launch the board starts in Startup, so a station Aborted
