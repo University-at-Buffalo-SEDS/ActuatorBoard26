@@ -315,6 +315,11 @@ set(SEDSNET_ZSTD_LEAN ON CACHE BOOL
 # ignore the setting.
 set(SEDSNET_ZSTD_LTO ON CACHE BOOL
     "Compile SEDSnet's zstd for link-time optimisation" FORCE)
+# SEDSnet 11 delta batching stays off on this board: the SDK is built
+# without it and the runtime tuning sets batch_max_delay_ms = 0, so every
+# frame leaves at once, as with SEDSnet 10.
+set(SEDSNET_BATCH_DELTA OFF CACHE BOOL "Keep SEDSnet delta batching out" FORCE)
+set(SEDSNET_BATCH_ZSTD OFF CACHE BOOL "Keep SEDSnet zstd batches out" FORCE)
 set(SEDSNET_EMBEDDED_BUILD ON CACHE BOOL "" FORCE)
 # SEDSnet 9 multipath scheduling learns each side's one-way latency, drain
 # rate, loss and RX liveness (about 3.5 KB of flash). The sides' links are
