@@ -353,7 +353,14 @@ SedsResult Abort_handler(const SedsPacketView *pkt, void *user)
   }
   (void)pkt;
   (void)user;
-  (void)thread_comm_request_manual_abort();
+  /* An untimed ABORT (secondary-origin Stop, no or invalid original stamp,
+   * plain text) is keyed on its frame header stamp, so a re-delivered copy is
+   * matched and a copy stamped before a completed Reset is retired. A header
+   * stamp below SEDSnet's UTC floor is an uptime and keys nothing: such an
+   * ABORT, like one without a stamp, acts in full as before. */
+  static const uint64_t network_utc_floor_ms = UINT64_C(1577836800000);
+  (void)thread_comm_request_manual_abort_original_utc(
+      pkt != NULL && pkt->timestamp >= network_utc_floor_ms ? board_stamp_of(pkt) : 0U);
   return SEDS_OK;
 }
 

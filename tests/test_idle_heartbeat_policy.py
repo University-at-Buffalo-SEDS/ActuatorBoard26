@@ -65,6 +65,7 @@ typedef struct {uint64_t original_utc;uint32_t reason,epoch,lease;} thread_comm_
 static thread_comm_safety_report_t g_safety_report;
 static uint8_t g_safety_report_closing,g_command_admission_fault;
 static uint8_t g_recovery_pending;
+static uint64_t g_manual_latch_source;
 static uint32_t g_thread_comm_recovery_epoch=1;
 #define g_thread_comm_abort aborted
 #define g_thread_comm_flight_state state
