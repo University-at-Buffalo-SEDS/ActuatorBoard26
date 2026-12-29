@@ -130,6 +130,7 @@ static SedsResult handle_serialized(SedsRouter*router,const SedsPacketView*packe
   if((result==BOARD_RECOVERY_RESULT_OK||board_bootstrap_storage_pending())&&
      bootstrap_fresh(router,stamp))
    (void)board_bootstrap_storage_note_query(&request,stamp,generation,snapshot.abort_epoch);
+  board_recovery_note_query(snapshot.abort_epoch);
   return send_status(router,result,&request,generation,&snapshot,uptime_ms);
  }
  int32_t staged=board_bootstrap_storage_stage_first_leg(&request,stamp,snapshot.abort_epoch,router,bootstrap_reply,bootstrap_fresh);
