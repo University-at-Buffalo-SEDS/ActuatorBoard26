@@ -94,7 +94,7 @@ higher priority. No thread uses time slicing.
 
 | Context | Priority | Period / trigger | Work | Source |
 |---|---|---|---|---|
-| Telemetry thread | 5 | `tx_thread_sleep(1)` loop | CAN RX drain, `board_health_poll` + `igniter_sense_poll` inside discovery polling, timesync, OTA, `process_all_queues_timeout(1)`, abort report (at most 1/s), ADC-start warning (at most every 10 s) | `Core/Src/telemetry_thread.c:127-192`, `Core/Src/telemetry.c:927-933` |
+| Telemetry thread | 5 | `tx_thread_sleep(1)` loop | CAN RX drain, `board_health_poll` + `igniter_sense_poll` inside discovery polling, timesync, OTA, `process_all_queues_timeout(1)`, abort report (at most 1/s), ADC-start warning (at most every 10 s) | `Core/Src/telemetry_thread.c:127-192`, `telemetry_poll_discovery` and `telemetry_poll_timesync` in `Core/Src/telemetry.c` |
 | Main task | 6 | `tx_thread_sleep(1)` loop; 10 ticks while aborted | Drains all queued commands, Launch sequence, fill drive, status publication | `Core/Src/main_task.c:596-689` |
 | Safety task | 6 | 50 ticks (`SAFETY_CHECK_PERIOD_TICKS`) + ADC wait | GS link loss (1500 ms drives off, 10 s Abort), die temperature, ADC1 scan, mismatch check | `Core/Src/safety_task.c:19-25,377-415` |
 | DMA1_Channel1 IRQ (ADC1) | NVIC 6 | end of each 3-rank scan | Captures the igniter sample, posts the frame and semaphore | `Core/Src/main.c:563`, `Core/Src/safety_task.c:422-440` |
@@ -144,7 +144,7 @@ each of those losses, and transmit stamps resume.
 | Network type | `AB_IGNITER_SENSE` (id 106291377, u32×12) | no samples. `BOARD_HEALTH` words 19–20 report the channel as untrusted plus the latched mismatch bit | same | none | `BOARD_HEALTH` word 1 |
 | Send rate | ≤ 5 Hz | – | – | – | 5 s; 200 ms when a new command refusal is pending (`board_health.c:31-33`) |
 | Reliability / priority | reliable Off, priority 0, GROUND_STATION (`config/sedsnet.json`) | – | – | – | Off, 0 |
-| Egress | `seds_router_log_bytes_ex(..., true)` from the telemetry thread (`igniter_sense.c:65-66`). CAN data band `0x105` (`board_can_priority.h`). Frames older than 1000 ms are dropped (`can_tx_queue.c:11,134-137`) | – | – | – | same |
+| Egress | `seds_router_log_bytes_ex(..., true)` from the telemetry thread (`igniter_sense.c:65-66`). CAN data band `0x105` (`board_can_priority.h`). Frames older than 1000 ms are dropped (`CAN_TX_MAX_AGE_MS` in `can_tx_queue_pump`, `can_tx_queue.c`) | – | – | – | same |
 | Latency | ≤ 51 ms sample age + ≤ 200 ms publish phase. The sample time is carried in the payload | – | – | turn-on only | ≤ 5 s |
 
 `AB_IGNITER_SENSE` words (`Core/Src/igniter_sense.c:59-64`):
@@ -172,7 +172,7 @@ never started or read.
 
 | Stream | SEDSnet type (reliable, priority) | Trigger / rate | Payload | Source |
 |---|---|---|---|---|
-| Output state | `UMBILICAL_STATUS` (Ordered, 200) | Immediately after each change. All four are published every 500 ms (`UMBILICAL_STATUS_PERIOD_TICKS`). Failed reports retry every 100 ms with the latest cached value | `[cmd_id, 0/1]`. IDs: 7 igniter, 8 plumbing retracted, 9 N2 open, 10 N2O open. The state is the **cached software state** (`g_igniter_on` and the others), not a register readback. Submitted at once on the calling task, stamped by router network time (`telemetry.c:983-1013`) | `main_task.c:47,87-109`, `Core/Inc/status_report_retry.h:17-41` |
+| Output state | `UMBILICAL_STATUS` (Ordered, 200) | Immediately after each change. All four are published every 500 ms (`UMBILICAL_STATUS_PERIOD_TICKS`). Failed reports retry every 100 ms with the latest cached value | `[cmd_id, 0/1]`. IDs: 7 igniter, 8 plumbing retracted, 9 N2 open, 10 N2O open. The state is the **cached software state** (`g_igniter_on` and the others), not a register readback. Submitted at once on the calling task, stamped by router network time (`telemetry_log_umbilical_status` in `telemetry.c`) | `main_task.c:47,87-109`, `Core/Inc/status_report_retry.h:17-41` |
 | Fill drive status | `AB_FILL_DRIVE_STATUS` (Ordered, 200, 40 B) | Reply to each `AB_FILL_DRIVE_SETTINGS` v1 query or set. Result retries every 100 ms until accepted | result, mode, epoch, busy, remaining ms, identity | `Core/Src/fill_settings.c:98-111,198-215` |
 | Fill motion status | `AB_FILL_MOTION_STATUS_V2` (Ordered, 200, 56 B) | Reply to a version-2 query | snapshot including provenance and remaining ms of the 25 s window | `Core/Src/fill_settings.c:90-97`, `Core/Inc/fill_motion.h:9` |
 | Automatic abort | `ABORT` string | Once per abort epoch, retried at most 1/s | `SEDS_AUTO_ABORT_V1:<reason>`, at most 44 B (checked at compile time against `TELEMETRY_ABORT_TEXT_MAX`, 96 B, the station's ABORT cap, so a relayed copy fits one radio frame) | `Core/Src/telemetry_thread.c:88-125` |
@@ -204,7 +204,7 @@ sequenceDiagram
   igniter (Launch) sequence, 15 extend plumbing (only invalidates provenance),
   16 overpressure abort.
 - Bit 0x80 tags an automatic command, accepted only for 9, 10, 12, 13 and 16
-  (`telemetry.c:288-297`). The VB sends 12 | 0x80, 13 | 0x80 and 16 | 0x80 on
+  (`Valve_Command_handler` in `telemetry.c`). The VB sends 12 | 0x80, 13 | 0x80 and 16 | 0x80 on
   an overpressure relief trip. 14 alone is refused as interlock.
 - Refusals: a stale command, an abort, an unready store or an out-of-date
   timestamp is refused with a reason code. Of the automatic commands only an open
@@ -263,7 +263,7 @@ sequenceDiagram
 | Heartbeat abort | no GS heartbeat for 10 s: above Idle always, at Startup/Idle only after a link-loss close. No `ABORT` is sent to other boards | same | `safety_task.c` `safety_check_heartbeat`, `thread_comm.c` `thread_comm_request_local_abort` |
 | Initial heartbeat abort | no heartbeat ever, for 5000 ms after entering an active state. No `ABORT` is sent to other boards | same | `safety_task.c` `safety_check_heartbeat` |
 | Hall mismatch | 10 consecutive mismatching scans (about 0.5 s). Diagnostic only: the abort is behind the compile-time option `AB_HALL_MISMATCH_ABORT` (CMake, default OFF), which refuses to build while the channels are marked untrusted (`current_sense_trust.h`) | none | `safety_task.c:25,350-375` |
-| Overpressure abort | `ACTUATOR_COMMAND` 16 \| 0x80 from the VB or GS → automatic abort | immediate | `telemetry.c:290-293` |
+| Overpressure abort | `ACTUATOR_COMMAND` 16 \| 0x80 from the VB or GS → automatic abort | immediate | `Valve_Command_handler` in `telemetry.c` |
 | Abort safe state | igniter, N2, N2O, backup valve and H-bridge enables low; stepper asleep. Statuses every 500 ms | main loop runs every 10 ticks while aborted | `main_task.c:167-188,631-652` |
 
 ## 4. Where each stream is stored
