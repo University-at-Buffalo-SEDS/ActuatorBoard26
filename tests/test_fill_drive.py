@@ -1,3 +1,4 @@
+import sys
 import hashlib
 import json
 from pathlib import Path
@@ -12,7 +13,7 @@ class FillDrive(unittest.TestCase):
    exe=Path(directory)/'proof'
    command=['cc','-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-fno-omit-frame-pointer','-I'+str(ROOT/'Core/Inc'),str(ROOT/'Core/Src/fill_motion.c'),str(ROOT/'Core/Src/fill_bridge.c'),str(ROOT/'tests/fill_drive/test_motion.c'),'-o',str(exe)]
    subprocess.run(command,check=True,capture_output=True,text=True)
-   env=os.environ.copy();env['ASAN_OPTIONS']='detect_leaks=1'
+   env=os.environ.copy();env['ASAN_OPTIONS']='detect_leaks=' + ('0' if sys.platform == 'darwin' else '1')
    subprocess.run([str(exe)],check=True,capture_output=True,text=True,env=env)
  def test_application_schema_and_compatibility(self):
   schema=json.loads((ROOT/'config/sedsnet.json').read_text());header=(ROOT/'Core/Inc/sedsnet_config.h').read_text()

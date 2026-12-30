@@ -123,6 +123,9 @@ class RecoveryEndToEndTests(unittest.TestCase):
     def setUpClass(cls):
         if compiler() is None or os.name != "posix":
             raise unittest.SkipTest("needs a POSIX host C compiler")
+        if sys.platform == "darwin":
+            raise unittest.SkipTest("the device maps the STM32 flash at 0x08000000, inside the 4 GB "
+                                    "__PAGEZERO that macOS arm64 reserves")
         cls.launchcore = WRAPPER.launchcore_source()
         cls.work = Path(tempfile.mkdtemp(prefix="actuator-recovery-e2e-"))
         cls.device = cls.work / "lcrp_pipe_device"
@@ -264,6 +267,9 @@ class SigningRecoveryEndToEndTests(unittest.TestCase):
     def setUpClass(cls):
         if compiler() is None or os.name != "posix":
             raise unittest.SkipTest("needs a POSIX host C compiler")
+        if sys.platform == "darwin":
+            raise unittest.SkipTest("the device maps the STM32 flash at 0x08000000, inside the 4 GB "
+                                    "__PAGEZERO that macOS arm64 reserves")
         cls.launchcore = WRAPPER.launchcore_source()
         cls.work = Path(tempfile.mkdtemp(prefix="actuator-signing-e2e-"))
         cls.passphrase = cls.work / "passphrase"

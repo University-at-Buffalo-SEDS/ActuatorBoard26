@@ -1,4 +1,5 @@
 """Execute actual read-only publication, binding original DMA sample metadata."""
+import sys
 from pathlib import Path
 import json,os,re,subprocess,tempfile,unittest
 ROOT=Path(__file__).resolve().parents[1]
@@ -39,7 +40,7 @@ class Publication(unittest.TestCase):
    for label,flags in [('native',[]),('sanitized',['-fsanitize=address,undefined','-fno-omit-frame-pointer'])]:
     exe=Path(d)/label
     subprocess.run(['cc','-std=c11','-O1','-Wall','-Wextra','-Werror',*flags,'-I',str(ROOT/'Core/Inc'),'-x','c','-','-o',str(exe)],input=PRE+source+MAIN,text=True,check=True)
-    env=os.environ.copy();env['ASAN_OPTIONS']='detect_leaks=1:abort_on_error=1';env['UBSAN_OPTIONS']='halt_on_error=1';subprocess.run([str(exe)],env=env,check=True)
+    env=os.environ.copy();env['ASAN_OPTIONS']='detect_leaks=' + ('0' if sys.platform == 'darwin' else '1') + ':abort_on_error=1';env['UBSAN_OPTIONS']='halt_on_error=1';subprocess.run([str(exe)],env=env,check=True)
  def test_application_schema_is_hashed_unreliable_and_matches_checked_header(self):
   value=0x811c9dc5^0x5459
   for b in b'AB_IGNITER_SENSE':value=((value^b)*0x01000193)&0xffffffff

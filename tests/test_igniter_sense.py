@@ -1,4 +1,5 @@
 """Read-only current-sense math; no output commands or hardware adapter."""
+import sys
 from pathlib import Path
 import os
 import subprocess
@@ -44,7 +45,7 @@ int main(void) {
             for label,flags in [('native',[]),('sanitized',['-fsanitize=address,undefined','-fno-omit-frame-pointer'])]:
                 exe=Path(directory)/label
                 subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror',*flags,'-I',str(ROOT/'Core/Inc'),'-x','c','-','-o',str(exe)],input=code,text=True,check=True)
-                env=os.environ.copy();env['ASAN_OPTIONS']='detect_leaks=1:abort_on_error=1';env['UBSAN_OPTIONS']='halt_on_error=1'
+                env=os.environ.copy();env['ASAN_OPTIONS']='detect_leaks=' + ('0' if sys.platform == 'darwin' else '1') + ':abort_on_error=1';env['UBSAN_OPTIONS']='halt_on_error=1'
                 subprocess.run([str(exe)],env=env,check=True)
 
 if __name__=='__main__': unittest.main()

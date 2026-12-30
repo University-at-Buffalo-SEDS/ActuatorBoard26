@@ -1,4 +1,5 @@
 """Actual ADC owner/task with inert HAL boundaries; no output commands."""
+import sys
 from pathlib import Path
 import os, re, subprocess, tempfile, unittest
 ROOT=Path(__file__).resolve().parents[1]
@@ -121,7 +122,7 @@ class AdcOwnership(unittest.TestCase):
    for label,flags in [('native',[]),('sanitized',['-fsanitize=address,undefined','-fno-omit-frame-pointer'])]:
     exe=Path(d)/label
     subprocess.run(['cc','-std=c11','-O1','-Wall','-Wextra','-Werror','-Wno-unused-variable','-Wno-unused-parameter','-Wno-unused-function',*flags,'-I',str(ROOT/'Core/Inc'),'-x','c','-','-o',str(exe)],input=program,text=True,check=True)
-    env=os.environ.copy();env['ASAN_OPTIONS']='detect_leaks=1:abort_on_error=1';env['UBSAN_OPTIONS']='halt_on_error=1'
+    env=os.environ.copy();env['ASAN_OPTIONS']='detect_leaks=' + ('0' if sys.platform == 'darwin' else '1') + ':abort_on_error=1';env['UBSAN_OPTIONS']='halt_on_error=1'
     for scenario in range(12):subprocess.run([str(exe),str(scenario)],check=True,env=env)
  def test_actual_hal_stop_is_bounded_and_does_not_reset_adc2(self):
   root=ROOT/'Drivers/STM32G4xx_HAL_Driver';source=(root/'Src/stm32g4xx_hal_adc.c').read_text();stop=function(source,'HAL_ADC_Stop_DMA')
