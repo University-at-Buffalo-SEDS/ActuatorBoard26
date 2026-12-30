@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from corelib_src import corelib_dir
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -208,6 +209,8 @@ return 0;}
                        '-DCMAKE_TOOLCHAIN_FILE=' + str(source / 'cmake/gcc-arm-none-eabi.cmake'),
                        '-DFETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE=' + str(launchcore),
                        '-DFETCHCONTENT_SOURCE_DIR_SEDSNET=' + str(work / 'no-sdk'),
+                       # The overlay leaves .deps/ out: point at the pinned CoreLib checkout.
+                       '-DFETCHCONTENT_SOURCE_DIR_SEDS_CORELIB=' + str(corelib_dir()),
                        '-DCMAKE_C_FLAGS=-I' + str(poison)]
             if 'FetchContent_MakeAvailable(filex)' in (ROOT / 'CMakeLists.txt').read_text():
                 filex = cached_source('filex', 'SDK_FREE_FILEX_SOURCE')

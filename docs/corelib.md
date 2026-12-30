@@ -1,0 +1,53 @@
+# SEDS CoreLib on the Actuator Board
+
+ActuatorBoard26 takes [SEDS CoreLib](https://github.com/University-at-Buffalo-SEDS/seds-corelib),
+the shared application code of the SEDS boards, after the PowerBoard26 pilot.
+It uses CoreLib v0.1.1, pinned by commit
+`19e854fc985ec19355682ad91b678d36b40530c6` in `cmake/seds_corelib_fetch.cmake`,
+the same way as LaunchCore: the checkout is cached in
+`.deps/seds-corelib-<commit>/` (it survives `build.py clean`, and with that
+commit there no network is needed), and a cached checkout at any other commit
+is fetched again. `-DFETCHCONTENT_SOURCE_DIR_SEDS_CORELIB=/path` builds
+against a local CoreLib checkout instead.
+
+CoreLib is built with the board's toolchain and flags (it is added after
+SEDSnet and `TELEMETRY_ENABLED`), only with the modules below, and with
+`SEDS_CORE_FAIL_REPORT=OFF` (a failure is the returned status; no text tables).
+The release link is not LTO: CoreLib is an ordinary static library built
+with the board's flags (`-ffunction-sections -fdata-sections`), and the link
+keeps only the functions the board calls. HEALTH is header-only (inline). Without telemetry (`--no-telemetry`) only CoreLib's include path
+is used.
+
+## Where the code lives now
+
+| was in this repository | now | this board's name for it |
+|---|---|---|
+| `board_temperature_math.h` | CoreLib HEALTH `seds_core_temperature_convert()` / `seds_core_temperature_pack()` | `board_temperature_math.h` keeps `board_temperature_convert/pack` as macros |
+| BOARD_HEALTH words 0..4 and the TLSF words 7..10 with flag bit 0 in `board_health_poll()` | CoreLib HEALTH `seds_core_health_begin()`, `seds_core_health_put_tlsf()` | word 6 (watchdog missing mask), words 11..23 (CAN, refusal, current-sense blocks) and the board flags stay in `board_health.c` |
+
+## Not moved yet
+
+- **STAMP**: not taken yet. `board_stamp_epoch()` and `board_stamp_ms()` are
+  identical to CoreLib's `seds_core_stamp_epoch()` / `seds_core_stamp_ms()`,
+  but `board_stamp.h` is pasted into or included by about thirty host test
+  harnesses (most of them on the Launch/ABORT path), and each would need
+  CoreLib's include path for two one-line accessors. `board_stamp_pack()` /
+  `board_stamp_of()` are not identical: this board packs an out-of-range
+  stamp (`ms > 2^48 - 1`) as `UINT64_MAX`, CoreLib's `seds_core_stamp_key()`
+  as 0 ("no stamp"), and the stored ordering marks (replay floor, command
+  cutoff, fill cutoff and provenance, QD source, Launch original) rely on the
+  board's meaning (CoreLib `docs/migration.md`). STAMP moves as one change,
+  with that settled.
+- **LOG, ROUTER, CRC32, SAFETY**: later commits (see below as they land).
+- **PERSIST**: new in CoreLib; the board's `persistent_store` records are not
+  replaced by CoreLib 0.1.1.
+
+## Tests
+
+`tests/corelib_src.py` finds the pinned CoreLib checkout (or
+`SEDS_CORELIB_DIR` / `FETCHCONTENT_SOURCE_DIR_SEDS_CORELIB`) and clones the
+pinned commit into `.deps/` when no build has fetched it yet. Host tests that
+compile board sources take `-I corelib_include()` (also the two host C
+tests in `build.py`, and the CoreLib checkout for the no-telemetry configure
+test); tests that read moved code
+read `corelib_src("log.c")`.

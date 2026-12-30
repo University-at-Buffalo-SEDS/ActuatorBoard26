@@ -307,6 +307,8 @@ def run_host_tests(ui: UI, repo_root: Path) -> None:
     test_build.mkdir(parents=True, exist_ok=True)
     cc = os.environ.get("CC", "cc")
     common = [cc, "-std=c11", "-Wall", "-Wextra", "-Werror"]
+    # The pinned SEDS CoreLib headers (docs/corelib.md), as the firmware sees them.
+    corelib_include = runpy.run_path(str(repo_root / "tests/corelib_src.py"))["corelib_include"]()
 
     can_test = test_build / "test_can_bus"
     run(ui, [
@@ -314,6 +316,7 @@ def run_host_tests(ui: UI, repo_root: Path) -> None:
         "-DCAN_BUS_TEST",
         "-I", str(repo_root / "tests" / "mocks"),
         "-I", str(repo_root / "Core" / "Inc"),
+        "-I", str(corelib_include),
         str(repo_root / "Core" / "Src" / "can_bus.c"),
         str(repo_root / "Core" / "Src" / "can_tx_queue.c"),
         str(repo_root / "tests" / "test_can_bus.c"),
@@ -326,6 +329,7 @@ def run_host_tests(ui: UI, repo_root: Path) -> None:
         *common,
         "-I", str(repo_root / "tests" / "mocks"),
         "-I", str(repo_root / "Core" / "Inc"),
+        "-I", str(corelib_include),
         str(repo_root / "Core" / "Src" / "thread_comm.c"),
         str(repo_root / "tests" / "test_thread_comm.c"),
         "-o", str(comm_test),

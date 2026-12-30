@@ -1,6 +1,7 @@
 from pathlib import Path
 import json,re,subprocess,tempfile,unittest
 from checked_router_fixture import checked_hooks
+from corelib_src import corelib_include
 ROOT=Path(__file__).resolve().parents[1]
 class BoardHealthTests(unittest.TestCase):
  def test_actual_producer_is_bounded_exact_and_optional(self):
@@ -12,6 +13,7 @@ class BoardHealthTests(unittest.TestCase):
 #include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
+#include "seds/core/health.h"
 #include "board_refusal.h"
 typedef int SedsRouter;
 typedef int SedsResult;
@@ -95,7 +97,7 @@ int main(void){
   with tempfile.TemporaryDirectory() as tmp:
    for label,flags in [('tlsf',['-DTELEMETRY_ENABLED','-DTELEMETRY_USE_TLSF']),('threadx',['-DTELEMETRY_ENABLED']),('disabled',[])]:
     binary=Path(tmp)/label
-    subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-I'+str(ROOT/'Core/Inc'),*flags,'-x','c','-','-o',str(binary)],input=harness,text=True,check=True)
+    subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-I'+str(ROOT/'Core/Inc'),'-I'+str(corelib_include()),*flags,'-x','c','-','-o',str(binary)],input=harness,text=True,check=True)
     subprocess.run([str(binary)],check=True)
  def test_refusal_record_counts_and_skips_automatic_commands(self):
   harness=r'''
@@ -116,7 +118,7 @@ int main(void){
 '''
   with tempfile.TemporaryDirectory() as tmp:
    binary=Path(tmp)/'refusal'
-   subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-I'+str(ROOT/'Core/Inc'),'-x','c','-','-o',str(binary)],input=harness,text=True,check=True)
+   subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-I'+str(ROOT/'Core/Inc'),'-I'+str(corelib_include()),'-x','c','-','-o',str(binary)],input=harness,text=True,check=True)
    subprocess.run([str(binary)],check=True)
  def test_schema_and_header_use_matching_canonical_u32_identity(self):
   definitions=json.loads((ROOT/'config/sedsnet.json').read_text())

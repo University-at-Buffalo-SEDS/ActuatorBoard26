@@ -589,6 +589,10 @@ else()
     # Not defined → disabled
 endif()
 
+# SEDS CoreLib v0.1.1, pinned by commit (docs/corelib.md). After SEDSnet and
+# the TELEMETRY_ENABLED definition, so CoreLib builds with the same flags.
+include(cmake/seds_corelib_fetch.cmake)
+
 # Board-owned progress watchdog; deliberately independent of SEDSnet.
 option(ENABLE_BOARD_WATCHDOG "Enable independent hardware watchdog with task progress gating" ON)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/Core/Src/board_watchdog.c)
