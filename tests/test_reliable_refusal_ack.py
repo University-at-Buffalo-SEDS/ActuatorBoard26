@@ -57,6 +57,7 @@ class ReliableRefusalAckTests(unittest.TestCase):
         modules = ['flight_state_cache.c', 'fill_settings.c', 'fill_motion_status.c',
                    'board_recovery_transport.c', 'board_recovery_wire.c']
         command = ['cc', '-std=c11', '-DTELEMETRY_ENABLED=1', '-Wall', '-Wextra', '-Werror',
+                   '-Wno-attributes',
                    '-Wno-unused-function', '-g', '-fsanitize=address,undefined',
                    '-I' + str(fixtures), '-I' + str(ROOT / 'Core/Inc'),
                    '-I' + str(Path(cls.sdk['header']).parent),

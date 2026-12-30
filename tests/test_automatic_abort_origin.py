@@ -42,7 +42,8 @@ class AutomaticAbortOriginTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             (directory / 'test.c').write_text(source)
-            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+            # Not every inserted static helper is called: clang (Apple's too) warns where GCC does not.
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                             '-fsanitize=address,undefined', str(directory / 'test.c'),
                             '-o', str(directory / 'test')], check=True)
             for case in ['clock', 'retry', 'delay', 'fresh', 'equal', 'unknown', 'expired', 'rollback', 'launch']:
