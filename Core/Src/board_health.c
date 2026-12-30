@@ -18,6 +18,8 @@ extern volatile uint32_t g_telemetry_tlsf_live_bytes, g_telemetry_tlsf_peak_byte
 extern uint32_t board_health_can_rx_drops(void);
 extern int telemetry_router_enter(void);
 extern int telemetry_router_leave(void);
+/* telemetry.c: optional services that failed (0x10 safety types). */
+extern volatile uint32_t g_telemetry_service_faults;
 extern volatile uint32_t g_can_tx_rejected, g_can_tx_high_water;
 
 void board_health_poll(SedsRouter *router)
@@ -42,7 +44,10 @@ void board_health_poll(SedsRouter *router)
   uint32_t words[SEDS_CORE_HEALTH_WORDS];
   seds_core_health_begin(words, uptime, BOARD_UPTIME_FREQUENCY_HZ);
   const uint32_t saved = __get_PRIMASK(); __disable_irq();
-  words[5] = g_watchdog_reset_flags; words[6] = g_watchdog_missing_mask;
+  /* Word 6: watchdog missing mask in bits 0..15, failed optional services in
+   * bits 16..23 (0x10 << 16: safety types not declared), as PowerBoard26. */
+  words[5] = g_watchdog_reset_flags;
+  words[6] = (g_watchdog_missing_mask & 0xFFFFU) | ((g_telemetry_service_faults & 0xFFU) << 16U);
 #ifdef TELEMETRY_USE_TLSF
   /* Exact existing occupied-byte counters. Avoid interrupt-disabled heap
    * walks, and do not mislabel occupied headroom as contiguous free space. */
