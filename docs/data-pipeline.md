@@ -109,6 +109,24 @@ DMA1_Channel1 (`Core/Src/stm32g4xx_hal_msp.c:175-182`). Each loop of the safety
 task starts exactly one scan, so the sample rate equals the loop rate: about
 1000 / (50 + 1) ≈ 19.6 Hz.
 
+**CAN time-sync transmit stamps.** A time sync send (priority 254) asks
+`can_tx_queue_watch_next()` to watch the next submit; the FDCAN TX-complete
+interrupt stamps its last fragment and `telemetry_poll_timesync()` passes the
+stamp to `seds_router_note_frame_sent()`. Every path that loses the watched
+packet returns the watch to idle so the next exchange arms again: expiry
+(`CAN_TX_MAX_AGE_MS`) or reset while queued, the bus-off reset of a hardware
+buffer, a refused or oversize submit, a send refused before the queue
+(`can_tx_queue_watch_disarm()` after `can_bus_send_large`), and a completion
+that never arrives (abandoned after `CAN_TX_MAX_AGE_MS`).
+`g_can_tx_watch_abandoned` counts them; `tests/test_can_tx_queue.py` covers
+each path. Before this, an expiry or a bus-off left the watch stuck and CAN
+time sync used queue-handoff stamps until reboot. The code is the same as on
+GW, PB, RF and DAQ.
+`tests/test_can_timesync_clock.py` runs this queue between two real SEDSnet
+routers: the board's network time and the age of a station stamp (what the
+Launch and Deploy checks read) stay within 1 ms of the station before and after
+each of those losses, and transmit stamps resume.
+
 ## 3. Channels and streams
 
 ### 3.1 Analog and digital inputs
@@ -126,7 +144,7 @@ task starts exactly one scan, so the sample rate equals the loop rate: about
 | Network type | `AB_IGNITER_SENSE` (id 106291377, u32×12) | no samples. `BOARD_HEALTH` words 19–20 report the channel as untrusted plus the latched mismatch bit | same | none | `BOARD_HEALTH` word 1 |
 | Send rate | ≤ 5 Hz | – | – | – | 5 s; 200 ms when a new command refusal is pending (`board_health.c:31-33`) |
 | Reliability / priority | reliable Off, priority 0, GROUND_STATION (`config/sedsnet.json`) | – | – | – | Off, 0 |
-| Egress | `seds_router_log_bytes_ex(..., true)` from the telemetry thread (`igniter_sense.c:65-66`). CAN data band `0x105` (`board_can_priority.h`). Frames older than 1000 ms are dropped (`can_tx_queue.c:11,105-108`) | – | – | – | same |
+| Egress | `seds_router_log_bytes_ex(..., true)` from the telemetry thread (`igniter_sense.c:65-66`). CAN data band `0x105` (`board_can_priority.h`). Frames older than 1000 ms are dropped (`can_tx_queue.c:11,134-137`) | – | – | – | same |
 | Latency | ≤ 51 ms sample age + ≤ 200 ms publish phase. The sample time is carried in the payload | – | – | turn-on only | ≤ 5 s |
 
 `AB_IGNITER_SENSE` words (`Core/Src/igniter_sense.c:59-64`):
